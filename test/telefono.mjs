@@ -22,7 +22,16 @@ const tap = (n) => adb("shell", "input", "tap", String(n.x), String(n.y));
 const until = async (f, what, ms = 60000) => {
   const end = Date.now() + ms;
   let l = [];
-  while (Date.now() < end) { l = nodes(); const n = l.find(f); if (n) return n; await wait(700); }
+  while (Date.now() < end) {
+    l = nodes();
+    // Finestre "non risponde" di altre app dell'emulatore: si chiudono. Se è la nostra, la prova fallisce.
+    const stuck = l.find((n) => /isn't responding/.test(n.t.replace(/&#39;|&apos;/g, "'")));
+    if (stuck && /Shame/.test(stuck.t)) throw Error("l'app non risponde");
+    if (stuck) { tap(l.find((n) => n.t === "Wait")); await wait(1500); if (what === "campo nome") adb("shell", "am", "start", "-n", PKG + "/.MainActivity"); continue; }
+    const n = l.find(f);
+    if (n) return n;
+    await wait(700);
+  }
   shot("bloccato");
   throw Error(`non trovo: ${what}. A schermo: ${l.map((n) => n.t).filter(Boolean).join(" | ")}`);
 };
@@ -34,6 +43,8 @@ const bot = (i, code) => {
 let bots = [];
 try {
   adb("install", "-r", process.argv[2]);
+  adb("shell", "settings", "put", "global", "hide_error_dialogs", "1");
+  await wait(20000); // il telefono finto finisce di svegliarsi
   adb("logcat", "-c");
   adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
   const name = await until((n) => n.id === "name", "campo nome", 120000);
@@ -91,7 +102,7 @@ try {
 } catch (e) {
   note("error", String(e.message)); process.exitCode = 1;
 } finally {
-  const log = adb("logcat", "-d").split("\n").filter((r) => /FATAL EXCEPTION|ReactNativeJS.*(Error|error)|Fatal signal/.test(r));
+  const log = adb("logcat", "-d").split("\n").filter((r) => /ReactNativeJS.*(Error|error)|ANR in com.shameoncards|Process: com.shameoncards/.test(r));
   if (log.length) { note("error", "log: " + log.slice(0, 5).join(" / ")); process.exitCode = 1; }
   bots.forEach((b) => b.kill());
 }
