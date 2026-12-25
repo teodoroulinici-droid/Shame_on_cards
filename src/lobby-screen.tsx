@@ -1,8 +1,11 @@
-import { Share, Switch, View } from "react-native";
+import { useState } from "react";
+import { Pressable, Share, Switch, TextInput, View } from "react-native";
+import { Avatar } from "./avatar";
 import { PACKS } from "./cards";
-import { enoughCards, State } from "./engine";
-import { send } from "./session";
-import { C } from "./theme";
+import { enoughCards, MAX_EXTRA, MAX_PLAYERS, State } from "./engine";
+import { newCode, send, setFace } from "./session";
+import { play } from "./sound";
+import { C, F } from "./theme";
 import { Button, Note, Panel, T, tap, Title } from "./ui";
 
 function Choice({ values, value, name, onPick }: { values: number[]; value: number; name: (n: number) => string; onPick: (n: number) => void }) {
@@ -12,38 +15,96 @@ function Choice({ values, value, name, onPick }: { values: number[]; value: numb
     </View>
   );
 }
+function Toggle({ title, note, on, locked, onChange }: { title: string; note: string; on: boolean; locked: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 58, borderTopWidth: 1, borderColor: C.line, paddingVertical: 6 }}>
+      <View style={{ flex: 1 }}>
+        <T kind="bold">{title}</T>
+        <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>{note}</T>
+      </View>
+      <Switch accessibilityLabel={title} value={on} disabled={locked} onValueChange={(v) => { tap(); onChange(v); }} trackColor={{ true: C.violet, false: "#3A3A48" }} thumbColor="#FFFFFF" />
+    </View>
+  );
+}
 
-export function Lobby({ s, host }: { s: State; host: boolean }) {
+export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: string; face: number }) {
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState(false);
   const owner = s.players.find((p) => p.id === s.host)?.name;
+  const alone = s.players.filter((p) => !p.bot).length === 1;
+  const ghost = s.players.some((p) => p.bot);
   const toggle = (i: number, on: boolean) => {
     const packs = on ? [...s.packs, i].sort() : s.packs.filter((p) => p !== i);
     if (packs.length) send({ t: "set", packs });
   };
+  const add = () => {
+    if (text.trim().length < 2) return;
+    send({ t: "add", text });
+    play("pop");
+    setText("");
+  };
   return (
-    <View style={{ gap: 16 }}>
-      <Panel>
-        <T kind="mid" style={{ color: C.dim }}>Codice della stanza</T>
-        <Title size={44} style={{ letterSpacing: 5, color: "#C9B4FF" }}>{s.code}</Title>
-        <Button main label="Invita gli amici" onPress={() => void Share.share({ message: `Si gioca a Shame on Cards! Apri l'app ed entra con il codice ${s.code}` }).catch(() => {})} />
-      </Panel>
-      {host ? null : <Note>Aspettiamo che {owner} faccia partire la partita.</Note>}
-      <Panel style={{ gap: 4 }}>
-        <Title style={{ marginBottom: 6 }}>Mazzi in tavola</Title>
-        {PACKS.map((p, i) => (
-          <View key={p.name} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 58, borderTopWidth: 1, borderColor: C.line }}>
-            <View style={{ flex: 1 }}>
-              <T kind="bold">{p.name}</T>
-              <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>{p.note}</T>
+    <View style={{ gap: 14 }}>
+      <Panel style={{ alignItems: "center", gap: 10 }}>
+        <T kind="mid" style={{ color: C.dim }}>Dettate questo codice agli amici</T>
+        <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")} style={{ flexDirection: "row", gap: 8 }}>
+          {s.code.split("").map((l, i) => (
+            <View key={i} style={{ width: 60, height: 70, borderRadius: 16, borderCurve: "continuous", backgroundColor: C.dark, borderWidth: 2, borderColor: ["#8FF0D2", "#8FB4FF", "#C79BFF", "#FF9ED8"][i % 4], alignItems: "center", justifyContent: "center" }}>
+              <Title size={32}>{l}</Title>
             </View>
-            <Switch accessibilityLabel={p.name} value={s.packs.includes(i)} disabled={!host} onValueChange={(on) => { tap(); toggle(i, on); }} trackColor={{ true: C.violet, false: "#3A3A48" }} thumbColor="#FFFFFF" />
+          ))}
+        </View>
+        <View style={{ flexDirection: "row", gap: 10, alignSelf: "stretch" }}>
+          <Button label="Manda agli amici" onPress={() => void Share.share({ message: `Si gioca a Shame on Cards. Apri l'app e scrivi il codice ${s.code}. Lascia la dignità a casa.` }).catch(() => {})} style={{ flex: 1 }} />
+          {host && alone ? <Button label="Altro codice" onPress={() => { play("flip"); newCode(); }} style={{ flex: 1 }} /> : null}
+        </View>
+      </Panel>
+      <Panel>
+        <Title>A tavola: {s.players.length} su {MAX_PLAYERS}</Title>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 12, columnGap: 8 }}>
+          {s.players.map((p) => (
+            <Pressable key={p.id} testID="player" disabled={p.id !== meId} accessibilityLabel={p.id === meId ? p.name + ", tocca per cambiare faccia" : p.name} onPress={() => { tap(); play("pop"); setFace((face + 1 + Math.floor(Math.random() * 214)) % 216); }} style={{ width: 66, alignItems: "center", gap: 4, opacity: p.on ? 1 : 0.4 }}>
+              <Avatar face={p.face} bot={p.bot} size={54} />
+              <T style={{ fontSize: 13, lineHeight: 17, textAlign: "center", color: p.id === meId ? C.lime : C.ink }}>{p.name}</T>
+            </Pressable>
+          ))}
+        </View>
+        {host ? null : <Note>Aspettiamo che {owner} faccia partire la partita.</Note>}
+      </Panel>
+      <Panel>
+        <Title>Le vostre carte ({s.extra.length})</Title>
+        <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>Nomi, figuracce, tormentoni del gruppo. Può aggiungerle chiunque, e finiscono in cima al mazzo.</T>
+        <View style={{ flexDirection: "row", gap: 10 }}>
+          <TextInput testID="extra" accessibilityLabel="Nuova carta" value={text} onChangeText={setText} maxLength={70} placeholder="Es. La cucina di Marco" placeholderTextColor="#8A8A9A" returnKeyType="done" submitBehavior="submit" onSubmitEditing={add} editable={s.extra.length < MAX_EXTRA} style={{ flex: 1, minWidth: 0, minHeight: 50, borderWidth: 1, borderColor: "#55556A", borderRadius: 14, paddingHorizontal: 14, backgroundColor: "#0E0E15", color: C.ink, fontFamily: F.mid, fontSize: 16 }} />
+          <Button label="Aggiungi" onPress={add} disabled={text.trim().length < 2} />
+        </View>
+        {s.extra.map((t) => (
+          <View key={t} style={{ flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "#F4F4F8", borderRadius: 12, paddingLeft: 14, minHeight: 46 }}>
+            <T kind="mid" style={{ flex: 1, color: C.text, fontSize: 15, lineHeight: 20, paddingVertical: 8 }}>{t}</T>
+            {host ? <Pressable accessibilityRole="button" accessibilityLabel={"Elimina " + t} onPress={() => { tap(); send({ t: "del", text: t }); }} style={{ width: 46, height: 46, alignItems: "center", justifyContent: "center" }}><T kind="bold" style={{ color: "#5B5B6B" }}>✕</T></Pressable> : null}
           </View>
         ))}
       </Panel>
-      <Panel>
-        <T kind="bold">Si vince a {s.goal} punti</T>
-        {host ? <Choice values={[3, 5, 7]} value={s.goal} name={String} onPick={(goal) => send({ t: "set", goal })} /> : null}
-        <T kind="bold">{s.seconds ? `${s.seconds} secondi per scegliere` : "Nessun limite di tempo"}</T>
-        {host ? <Choice values={[45, 90, 0]} value={s.seconds} name={(n) => (n ? String(n) : "Senza")} onPick={(seconds) => send({ t: "set", seconds })} /> : null}
+      <Panel style={{ gap: 10 }}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => { tap(); setOpen(!open); }} style={{ flexDirection: "row", alignItems: "center", minHeight: 44 }}>
+          <View style={{ flex: 1 }}>
+            <Title>Regole</Title>
+            <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>{s.packs.length} mazzi su {PACKS.length}, a {s.goal} punti, {s.seconds ? s.seconds + " secondi" : "senza tempo"}</T>
+          </View>
+          <T kind="bold" style={{ color: "#C5A6FF" }}>{open ? "Chiudi" : host ? "Modifica" : "Vedi"}</T>
+        </Pressable>
+        {open ? (
+          <>
+            <View>
+              {PACKS.map((p, i) => <Toggle key={p.name} title={p.name} note={p.note} on={s.packs.includes(i)} locked={!host} onChange={(on) => toggle(i, on)} />)}
+            </View>
+            <T kind="bold">Si vince a {s.goal} punti</T>
+            {host ? <Choice values={[3, 5, 7, 10]} value={s.goal} name={String} onPick={(goal) => send({ t: "set", goal })} /> : null}
+            <T kind="bold">{s.seconds ? `${s.seconds} secondi per scegliere` : "Nessun limite di tempo"}</T>
+            {host ? <Choice values={[45, 90, 0]} value={s.seconds} name={(n) => (n ? String(n) : "Senza")} onPick={(seconds) => send({ t: "set", seconds })} /> : null}
+          </>
+        ) : null}
+        <Toggle title="Gioca anche il Caso" note="Un giocatore finto che butta giù carte a occhi chiusi. Se vince, fatevi due domande. Si può giocare anche in due." on={ghost} locked={!host} onChange={(on) => send({ t: "set", ghost: on })} />
         {enoughCards(s) ? null : <Note>Troppo poche carte per tutti: aggiungi un mazzo o abbassa i punti.</Note>}
       </Panel>
     </View>

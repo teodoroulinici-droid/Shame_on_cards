@@ -1,0 +1,90 @@
+// Prova dell'APK su un Android emulato: entra in una stanza vera e gioca contro due bot, sui server pubblici.
+import { execFileSync, fork } from "node:child_process";
+import fs from "node:fs";
+const PKG = "com.shameoncards.app";
+const adb = (...a) => execFileSync("adb", a, { encoding: "utf8", maxBuffer: 3e7, timeout: 60000 });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const note = (k, t) => console.log(`::${k}::${t.replace(/\n/g, " ").slice(0, 900)}`);
+fs.mkdirSync("schermate", { recursive: true });
+let shots = 0;
+const shot = (n) => fs.writeFileSync(`schermate/${String(++shots).padStart(2, "0")}-${n}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 3e7 }));
+const nodes = () => {
+  try {
+    adb("shell", "uiautomator", "dump", "/sdcard/u.xml");
+    return [...adb("shell", "cat", "/sdcard/u.xml").matchAll(/<node [^>]*>/g)].map(([n]) => {
+      const g = (k) => (n.match(new RegExp(` ${k}="([^"]*)"`)) || [])[1] || "";
+      const b = g("bounds").match(/\d+/g).map(Number);
+      return { t: g("text") || g("content-desc"), id: g("resource-id"), pkg: g("package"), on: g("enabled") === "true", x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1, h: b[3] - b[1] };
+    });
+  } catch { return []; }
+};
+const tap = (n) => adb("shell", "input", "tap", String(n.x), String(n.y));
+const until = async (f, what, ms = 60000) => {
+  const end = Date.now() + ms;
+  let l = [];
+  while (Date.now() < end) { l = nodes(); const n = l.find(f); if (n) return n; await wait(700); }
+  shot("bloccato");
+  throw Error(`non trovo: ${what}. A schermo: ${l.map((n) => n.t).filter(Boolean).join(" | ")}`);
+};
+const bot = (i, code) => {
+  const c = fork("bot.cjs", [], { env: { ...process.env, STORE: `/tmp/b${i}.json`, BOT: JSON.stringify({ name: "Bot" + i, code, sets: [{ t: "set", goal: 3, seconds: 0 }] }) } });
+  c.on("message", (m) => { if (m.code) c.code = m.code; if (m.st) c.st = m.st; if (m.crash) note("error", "bot: " + m.crash); });
+  return c;
+};
+let bots = [];
+try {
+  adb("install", "-r", process.argv[2]);
+  adb("logcat", "-c");
+  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+  const name = await until((n) => n.id === "name", "campo nome", 120000);
+  shot("home");
+  note("notice", "App avviata");
+  bots.push(bot(0));
+  while (!bots[0].code) await wait(100);
+  bots.push(bot(1, bots[0].code));
+  tap(name); await wait(1200); adb("shell", "input", "text", "Android"); await wait(600);
+  adb("shell", "input", "keyevent", "66"); await wait(1200);
+  tap(await until((n) => n.id === "code", "campo codice")); await wait(1200);
+  shot("tastiera");
+  adb("shell", "input", "text", bots[0].code);
+  await until((n) => n.t === "Bot0" || /Bot0/.test(n.t), "lobby con Bot0");
+  shot("lobby");
+  note("notice", "Entrato nella stanza " + bots[0].code + " sui server pubblici, giocatori: " + bots[0].st?.names);
+  while ((bots[0].st?.n ?? 0) < 3) await wait(300);
+  bots[0].send({ start: 1 });
+  const seen = new Set(); let played = 0, judged = 0;
+  const end = Date.now() + 420000;
+  while (Date.now() < end && bots[0].st?.ph !== "end") {
+    const l = nodes(), has = (t) => l.find((n) => n.t === t && n.on);
+    const step = async (k) => { if (!seen.has(k)) { seen.add(k); await wait(500); shot(k); } };
+    if (has("Gioca")) { await step("scelta"); tap(has("Gioca")); played++; await wait(900); }
+    else if (l.some((n) => /^Scegli (una|2) cart/.test(n.t))) {
+      await step("mano");
+      const y = l.find((n) => /^(Fai ridere|Scegli 2 carte, in)/.test(n.t))?.y;
+      const w = Number(adb("shell", "wm", "size").match(/(\d+)x/)[1]);
+      if (y) { const two = l.some((n) => /^Scegli 2/.test(n.t)); tap({ x: Math.round(w * 0.2), y: y + 260 }); await wait(500); if (two) tap({ x: Math.round(w * 0.55), y: y + 260 }); }
+      await wait(500);
+    } else if (has("Tocca per scoprire")) { tap(has("Tocca per scoprire")); await wait(900); }
+    else if (has("Scegli la migliore") || l.some((n) => n.t === "Scegli la migliore")) { const r = l.filter((n) => n.id === "reply").at(-1); if (r) tap(r); await wait(500); await step("giudizio"); }
+    else if (has("Vince questa")) { tap(has("Vince questa")); judged++; await wait(900); }
+    else { if (l.some((n) => /prende il punto|Punto tuo/.test(n.t))) await step("risultato"); const a = l.find((n) => /^Avanti/.test(n.t)); if (a) tap(a); await wait(500); }
+  }
+  if (bots[0].st?.ph !== "end") throw Error("partita non finita, fase " + JSON.stringify(bots[0].st));
+  await wait(1500); shot("fine");
+  await until((n) => /frasi della vergogna/.test(n.t), "riepilogo finale");
+  if (!played) throw Error("il telefono non ha mai giocato una carta");
+  // Telefono in tasca per un po', poi di nuovo in gioco.
+  adb("shell", "input", "keyevent", "3"); await wait(20000);
+  adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+  bots[0].send({ leave: 1 });
+  await until((n) => /ha chiusa|Crea una stanza/.test(n.t), "avviso di stanza chiusa", 60000);
+  shot("chiusa");
+  note("notice", `Partita completa su Android: ${played} carte giocate, ${judged} turni da giudice, ripresa dopo la pausa riuscita`);
+} catch (e) {
+  note("error", String(e.message)); process.exitCode = 1;
+} finally {
+  const log = adb("logcat", "-d").split("\n").filter((r) => /FATAL EXCEPTION|ReactNativeJS.*(Error|error)|Fatal signal/.test(r));
+  if (log.length) { note("error", "log: " + log.slice(0, 5).join(" / ")); process.exitCode = 1; }
+  bots.forEach((b) => b.kill());
+}
+process.exit();

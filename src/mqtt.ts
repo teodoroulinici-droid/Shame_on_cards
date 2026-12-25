@@ -19,7 +19,7 @@ const packet = (head: number, body: number[]) => {
 
 export type Link = { publish: (topic: string, data: string, retain?: boolean) => void; wake: () => void; close: () => void };
 
-export function connect(url: string, topic: string, onMessage: (data: string) => void, onOpen: () => void): Link {
+export function connect(url: string, topics: string[], onMessage: (topic: string, data: string) => void, onOpen: () => void): Link {
   let ws: WebSocket | null = null;
   let ready = false;
   let closed = false;
@@ -64,12 +64,13 @@ export function connect(url: string, topic: string, onMessage: (data: string) =>
       buf = buf.slice(i + len);
       if (type === 2) {
         if (body[1] !== 0) return drop();
-        send(packet(0x82, [0, 1, ...str(topic), 0]));
+        send(packet(0x82, [0, 1, ...topics.flatMap((t) => [...str(t), 0])]));
       } else if (type === 9) {
         ready = true;
         onOpen();
       } else if (type === 3) {
-        onMessage(dec.decode(body.slice(2 + (body[0] << 8) + body[1])));
+        const at = 2 + (body[0] << 8) + body[1];
+        onMessage(dec.decode(body.slice(2, at)), dec.decode(body.slice(at)));
       }
     }
   };

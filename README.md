@@ -21,4 +21,5 @@ Su iPhone, per installarla davvero serve un account sviluppatore Apple: `npx eas
 - `src/engine.ts`: regole. Gira sul telefono di chi crea la stanza.
 - `src/session.ts`: collegamento tra i telefoni, tramite due server MQTT pubblici e gratuiti.
   I messaggi non sono privati: usate soprannomi. Per un server vostro cambiate `SERVERS`.
+- `src/avatar.tsx`, `src/effects.tsx`, `src/sound.ts`: facce, reazioni e animazioni, suoni e voce.
 - `src/theme.ts`: colori e caratteri.

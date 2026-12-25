@@ -1,13 +1,11 @@
-import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode, useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from "react-native";
-import { ANSWERS, Card } from "./cards";
+import { Card } from "./cards";
+import { buzz } from "./sound";
 import { C, F, FOIL, HOLO, PAPER } from "./theme";
 
-export const tap = () => {
-  if (process.env.EXPO_OS !== "web") Haptics.selectionAsync().catch(() => {});
-};
+export const tap = () => buzz();
 
 export function T({ children, style, kind = "body" }: { children: ReactNode; style?: StyleProp<TextStyle>; kind?: keyof typeof F }) {
   return <Text maxFontSizeMultiplier={1.4} style={[{ fontFamily: F[kind], color: C.ink, fontSize: 16, lineHeight: 23 }, style]}>{children}</Text>;
@@ -39,12 +37,12 @@ export const Note = ({ children }: { children: ReactNode }) => (
 );
 
 /** Carta con la frase, dentro la cornice olografica. */
-export function QuestionCard({ children, foot, height = 250, width = 290 }: { children: ReactNode; foot?: string; height?: number; width?: number }) {
+export function QuestionCard({ children, foot, height = 250, width = 290, small }: { children: ReactNode; foot?: string; height?: number; width?: number; small?: boolean }) {
   return (
     <View style={[s.glow, { width: "100%", maxWidth: width }]}>
       <LinearGradient colors={HOLO} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.holo}>
         <View style={[s.question, { minHeight: height }]}>
-          <T kind="bold" style={{ fontSize: 21, lineHeight: 29 }}>{children}</T>
+          <T kind="bold" style={small ? { fontSize: 18, lineHeight: 25 } : { fontSize: 21, lineHeight: 29 }}>{children}</T>
           {foot ? <T kind="mid" style={{ fontSize: 13, color: C.dim }}>{foot}</T> : null}
         </View>
       </LinearGradient>
@@ -53,8 +51,17 @@ export function QuestionCard({ children, foot, height = 250, width = 290 }: { ch
 }
 
 const lower = (t: string) => (/^(Dio|Satana)\b/.test(t) ? t : t[0].toLowerCase() + t.slice(1));
+/** La stessa frase come testo semplice, per la voce e per la condivisione. */
+export function sentence(question: Card, cards: string[]) {
+  let i = 0;
+  return question.t.replace(/___/g, (_, at: number) => {
+    const c = cards[i++] ?? "";
+    const before = question.t.slice(0, at);
+    return !before.trim() || /[.?]\s*"?\s*$/.test(before) ? c : lower(c);
+  });
+}
 /** Frase con le risposte al posto degli spazi. */
-export function Filled({ question, cards = [] }: { question: Card; cards?: number[] }) {
+export function Filled({ question, cards = [] }: { question: Card; cards?: string[] }) {
   const parts = question.t.split("___");
   let before = "";
   return parts.map((part, i) => {
@@ -62,7 +69,7 @@ export function Filled({ question, cards = [] }: { question: Card; cards?: numbe
     if (i === parts.length - 1) return <Text key={i}>{part}</Text>;
     const start = !before.trim() || /[.?]\s*"?\s*$/.test(before);
     const card = cards[i];
-    const text = card === undefined ? "______" : start ? ANSWERS[card].t : lower(ANSWERS[card].t);
+    const text = card === undefined ? "______" : start ? card : lower(card);
     before += text;
     return (
       <Text key={i}>
@@ -73,18 +80,24 @@ export function Filled({ question, cards = [] }: { question: Card; cards?: numbe
   });
 }
 
-export function AnswerCard({ card, index, order, onPress, showOrder }: { card: number; index: number; order: number; onPress: () => void; showOrder: boolean }) {
+export function AnswerCard({ text, index, order, onPress, showOrder }: { text: string; index: number; order: number; onPress: () => void; showOrder: boolean }) {
   const on = order >= 0;
   const lift = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.spring(lift, { toValue: on ? 1 : 0, useNativeDriver: true, speed: 30, bounciness: 7 }).start();
   }, [on, lift]);
+  // Le carte arrivano una dopo l'altra, come distribuite.
+  const deal = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.spring(deal, { toValue: 1, delay: index * 45, useNativeDriver: true, speed: 16, bounciness: 6 }).start();
+  }, [deal, index]);
   const tilt = index % 2 ? "2deg" : "-2.5deg";
   return (
     <Animated.View
       style={{
         marginRight: -14, zIndex: on ? 2 : 1, elevation: on ? 8 : 3,
         transform: [
+          { translateY: deal.interpolate({ inputRange: [0, 1], outputRange: [260, 0] }) },
           { translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [index % 2 ? 5 : 0, -13] }) },
           { rotate: lift.interpolate({ inputRange: [0, 1], outputRange: [tilt, "0deg"] }) },
         ],
@@ -92,7 +105,7 @@ export function AnswerCard({ card, index, order, onPress, showOrder }: { card: n
     >
       <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => { tap(); onPress(); }}>
         <LinearGradient colors={on ? FOIL : PAPER} start={{ x: 0, y: 0 }} end={on ? { x: 1, y: 1 } : { x: 0, y: 1 }} style={[s.answer, on ? s.answerOn : null]}>
-          <Text maxFontSizeMultiplier={1.15} style={s.answerText}>{ANSWERS[card].t}</Text>
+          <Text maxFontSizeMultiplier={1.15} style={[s.answerText, /\S{12}/.test(text) || text.length > 58 ? { fontSize: 13.5, lineHeight: 17.5 } : null]}>{text}</Text>
           {on && showOrder ? <View style={s.order}><T kind="bold" style={{ fontSize: 14, lineHeight: 18 }}>{order + 1}</T></View> : null}
         </LinearGradient>
       </Pressable>
@@ -124,7 +137,7 @@ const s = StyleSheet.create({
   holo: { borderRadius: 24, borderCurve: "continuous", padding: 8 },
   question: { borderRadius: 17, borderCurve: "continuous", backgroundColor: C.dark, padding: 20, justifyContent: "space-between", gap: 16 },
   fill: { textDecorationLine: "underline", textDecorationColor: C.violet },
-  answer: { width: 146, height: 192, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: "#B9B9C6", padding: 14, paddingRight: 22, boxShadow: "-4px 3px 12px rgba(0,0,0,0.5)" },
+  answer: { width: 146, height: 186, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: "#B9B9C6", padding: 14, paddingRight: 22, boxShadow: "-4px 3px 12px rgba(0,0,0,0.5)" },
   answerOn: { borderWidth: 2, borderColor: C.violet, padding: 13, paddingRight: 21, boxShadow: "0 0 22px rgba(139,92,255,0.85)" },
   answerText: { fontFamily: F.bold, fontSize: 15, lineHeight: 19, color: C.text },
   order: { position: "absolute", left: 12, bottom: 12, width: 28, height: 28, borderRadius: 14, backgroundColor: C.violet, alignItems: "center", justifyContent: "center" },

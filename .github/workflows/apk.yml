@@ -15,8 +15,34 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - run: npm ci
       - run: npx expo prebuild --platform android --no-install
-      - run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+      - run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
         working-directory: android
       - run: mv android/app/build/outputs/apk/release/app-release.apk shame-on-cards.apk
       - uses: actions/upload-artifact@v4
         with: { name: shame-on-cards-apk, path: shame-on-cards.apk }
+  prova:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --outfile=bot.cjs
+      - uses: actions/download-artifact@v4
+        with: { name: shame-on-cards-apk }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: node test/telefono.mjs shame-on-cards.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: schermate, path: schermate, if-no-files-found: ignore }
