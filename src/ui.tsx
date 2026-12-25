@@ -2,6 +2,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode, useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from "react-native";
 import { Card } from "./cards";
+import { pieces } from "./grammar";
 import { buzz } from "./sound";
 import { C, F, FOIL, HOLO, PAPER } from "./theme";
 
@@ -50,34 +51,13 @@ export function QuestionCard({ children, foot, height = 250, width = 290, small 
   );
 }
 
-const lower = (t: string) => (/^(Dio|Satana)\b/.test(t) ? t : t[0].toLowerCase() + t.slice(1));
 /** La stessa frase come testo semplice, per la voce e per la condivisione. */
-export function sentence(question: Card, cards: string[]) {
-  let i = 0;
-  return question.t.replace(/___/g, (_, at: number) => {
-    const c = cards[i++] ?? "";
-    const before = question.t.slice(0, at);
-    return !before.trim() || /[.?]\s*"?\s*$/.test(before) ? c : lower(c);
-  });
-}
+export const sentence = (question: Card, cards: string[]) => pieces(question.t, cards).map((p) => p.text).join("");
 /** Frase con le risposte al posto degli spazi. */
 export function Filled({ question, cards = [] }: { question: Card; cards?: string[] }) {
-  const parts = question.t.split("___");
-  let before = "";
-  return parts.map((part, i) => {
-    before += part;
-    if (i === parts.length - 1) return <Text key={i}>{part}</Text>;
-    const start = !before.trim() || /[.?]\s*"?\s*$/.test(before);
-    const card = cards[i];
-    const text = card === undefined ? "______" : start ? card : lower(card);
-    before += text;
-    return (
-      <Text key={i}>
-        {part}
-        <Text style={card === undefined ? { color: C.violet } : s.fill}>{text}</Text>
-      </Text>
-    );
-  });
+  return pieces(question.t, cards).map((p, i) => (
+    <Text key={i} style={p.card ? (p.text === "______" ? { color: C.violet } : s.fill) : undefined}>{p.text}</Text>
+  ));
 }
 
 export function AnswerCard({ text, index, order, onPress, showOrder }: { text: string; index: number; order: number; onPress: () => void; showOrder: boolean }) {

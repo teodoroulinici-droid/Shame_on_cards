@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
+import { ANSWERS } from "./cards";
 import { Action, Engine, Hello, RESULT_SECONDS, Saved, State, Used } from "./engine";
 import { CODE_LENGTH, makeSeal, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
@@ -9,7 +10,7 @@ import { connect, Link } from "./mqtt";
  * insieme: se uno non risponde la partita continua sull'altro.
  */
 const SERVERS = (process.env.EXPO_PUBLIC_SERVERS ?? "wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt").split(",");
-const ROOT = "shame-on-cards-it/v4/";
+const ROOT = "shame-on-cards-it/v5/";
 
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
 export type Prefs = { sound: boolean; voice: boolean };
@@ -91,7 +92,7 @@ function sync() {
   if (json === lastJson) return;
   lastJson = json;
   v = Math.max(v + 1, Date.now());
-  keep("game", engine.save());
+  keep("game", { ...engine.save(), cards: ANSWERS.length }); // con un mazzo diverso la partita non si riprende
   keep("used", engine.used);
   keep("extra", engine.s.extra);
   pushState();
@@ -168,7 +169,7 @@ function open() {
     if (beat % 3 === 0) pushHello();
     const t = Date.now();
     if (!heardAt && t - joinedAt > 12000) {
-      set({ notice: "Non trovo la stanza. Controlla il codice, e che chi l'ha creata abbia l'app aperta." });
+      set({ notice: "Non trovo la stanza. Controlla il codice, che chi l'ha creata abbia l'app aperta e che abbiate tutti l'ultima versione." });
     } else if (heardAt && t - heardAt > 16000) {
       set({ notice: `Collegamento perso, ci riprovo da solo. Se dura, ${view.state?.players.find((p) => p.id === view.state?.host)?.name ?? "chi ospita"} deve riaprire l'app.` });
     }
@@ -190,7 +191,7 @@ async function enter(code: string, host: boolean, resume?: Me) {
   lastV = 0;
   lastJson = "";
   if (host) {
-    const [saved, used, extra] = await Promise.all([resume ? load<Saved>("game") : null, load<Used>("used"), load<string[]>("extra")]);
+    const [saved, used, extra] = await Promise.all([resume ? load<Saved & { cards?: number }>("game").then((g) => (g?.cards === ANSWERS.length ? g : null)) : null, load<Used>("used"), load<string[]>("extra")]);
     engine = new Engine(code, me, used ?? { a: [], q: [] }, saved, extra ?? []);
   }
   set({ me, state: null, notice: "" });
