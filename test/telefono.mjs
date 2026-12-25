@@ -44,12 +44,10 @@ try {
   bots.push(bot(1, bots[0].code));
   tap(name); await wait(1200); adb("shell", "input", "text", "Android"); await wait(600);
   adb("shell", "input", "keyevent", "66"); await wait(1200);
-  tap(await until((n) => n.id === "code", "campo codice")); await wait(1200);
-  shot("tastiera");
-  adb("shell", "input", "text", bots[0].code);
+  adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", "shameoncards://join/" + bots[0].code.match(/.{4}/g).join("-"), PKG);
   await until((n) => n.t === "Bot0" || /Bot0/.test(n.t), "lobby con Bot0");
   shot("lobby");
-  note("notice", "Entrato nella stanza " + bots[0].code + " sui server pubblici, giocatori: " + bots[0].st?.names);
+  note("notice", "Entrato con il link d'invito, partita cifrata sui server pubblici, giocatori: " + bots[0].st?.names);
   while ((bots[0].st?.n ?? 0) < 3) await wait(300);
   bots[0].send({ start: 1 });
   const seen = new Set(); let played = 0, judged = 0;
@@ -79,6 +77,16 @@ try {
   bots[0].send({ leave: 1 });
   await until((n) => /ha chiusa|Crea una stanza/.test(n.t), "avviso di stanza chiusa", 60000);
   shot("chiusa");
+  tap(await until((n) => n.t === "Inquadra il QR", "tasto QR"));
+  tap(await until((n) => n.t === "Consenti la fotocamera", "richiesta fotocamera"));
+  tap(await until((n) => /^(While using the app|Mentre usi)/.test(n.t), "permesso Android"));
+  await wait(5000); shot("fotocamera");
+  tap(await until((n) => n.t === "Annulla", "scanner aperto"));
+  const t0 = Date.now();
+  tap(await until((n) => n.t === "Crea una stanza", "crea stanza"));
+  await until((n) => /^Codice /.test(n.t) || n.id === "room-code", "codice nuova stanza");
+  shot("qr");
+  note("notice", `Fotocamera ok, stanza creata in meno di ${Date.now() - t0} ms`);
   note("notice", `Partita completa su Android: ${played} carte giocate, ${judged} turni da giudice, ripresa dopo la pausa riuscita`);
 } catch (e) {
   note("error", String(e.message)); process.exitCode = 1;

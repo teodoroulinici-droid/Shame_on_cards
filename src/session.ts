@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 import { Action, Engine, Hello, RESULT_SECONDS, Saved, State, Used } from "./engine";
+import { CODE_LENGTH, makeSeal, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
 
 /**
@@ -8,7 +9,7 @@ import { connect, Link } from "./mqtt";
  * insieme: se uno non risponde la partita continua sull'altro.
  */
 const SERVERS = (process.env.EXPO_PUBLIC_SERVERS ?? "wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt").split(",");
-const ROOT = "shame-on-cards-it/v3/";
+const ROOT = "shame-on-cards-it/v4/";
 
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
 export type Prefs = { sound: boolean; voice: boolean };
@@ -19,9 +20,10 @@ export type View = {
   state: State | null;
   notice: string;
   roundEnds: number;
+  invite: string; // codice arrivato da un link
 };
 
-let view: View = { booted: false, prefs: { sound: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", roundEnds: 0 };
+let view: View = { booted: false, prefs: { sound: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", roundEnds: 0, invite: "" };
 const subs = new Set<() => void>();
 const set = (patch: Partial<View>) => {
   view = { ...view, ...patch };
@@ -42,11 +44,6 @@ const keep = (k: string, v: unknown) => {
 };
 
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
-/** Codice corto e pronunciabile (consonante-vocale, due volte): si detta a voce. */
-const roomCode = () => {
-  const one = (s: string) => s[Math.floor(Math.random() * s.length)];
-  return one("BCDFGLMNPRSTVZ") + one("AEIOU") + one("BCDFGLMNPRSTVZ") + one("AEIOU");
-};
 const letters = (n: number) => Array.from({ length: n }, () => LETTERS[Math.floor(Math.random() * LETTERS.length)]).join("");
 
 let engine: Engine | null = null;
@@ -58,8 +55,21 @@ let lastV = 0;
 let heardAt = 0;
 let joinedAt = 0;
 let v = 0;
+let sentAt = 0;
+let newest: Record<string, number> = {}; // contro chi rimanda messaggi vecchi
 
-const topic = (kind: "state" | "acts" | "fx") => ROOT + view.me.code + "/" + kind;
+type Kind = "state" | "acts" | "fx";
+const EMPTY = new Uint8Array(0);
+let seal: Seal | null = null;
+const topic = (kind: Kind) => ROOT + (seal?.channel ?? "") + "/" + kind;
+/** Unica uscita verso la rete: tutto passa di qui e parte cifrato. */
+function post(kind: Kind, data: unknown, retain = false) {
+  if (!seal) return;
+  const box = seal.lock(kind, JSON.stringify(data));
+  links.forEach((l) => l.publish(topic(kind), box, retain));
+}
+/** Toglie dai server l'ultimo stato rimasto in memoria. */
+const wipe = () => links.forEach((l) => l.publish(topic("state"), EMPTY, true));
 
 function show(s: State) {
   const old = view.state;
@@ -68,12 +78,12 @@ function show(s: State) {
 }
 function pushState() {
   if (!engine) return;
-  const data = JSON.stringify({ v, s: engine.s });
-  links.forEach((l) => l.publish(topic("state"), data, true));
+  post("state", { v, s: engine.s }, true);
 }
 function pushHello() {
   const { id, name, face } = view.me;
-  links.forEach((l) => l.publish(topic("acts"), JSON.stringify({ id, name, face, acts: outbox } satisfies Hello)));
+  sentAt = Math.max(Date.now(), sentAt + 1);
+  post("acts", { id, name, face, acts: outbox, at: sentAt } satisfies Hello & { at: number });
 }
 function sync() {
   if (!engine) return;
@@ -96,26 +106,30 @@ let lastFx = 0;
 export function react(i: number) {
   if (Date.now() - lastFx < 180) return;
   lastFx = Date.now();
-  const data = JSON.stringify({ k: letters(10), i });
-  receive(topic("fx"), data);
-  links.forEach((l) => l.publish(topic("fx"), data));
+  const k = letters(10);
+  heardFx({ k, i });
+  post("fx", { k, i });
 }
-function receive(from: string, data: string) {
-  if (!data) return;
+function heardFx(m: any) {
+  if (typeof m?.k !== "string" || !REACTIONS[m.i] || fxSeen.has(m.k)) return;
+  if (fxSeen.size > 300) fxSeen.clear();
+  fxSeen.add(m.k);
+  fxSubs.forEach((f) => f(m.i));
+}
+function receive(from: string, box: Uint8Array) {
+  const kind = from.slice(from.lastIndexOf("/") + 1) as Kind;
+  const data = seal && from === topic(kind) ? seal.open(kind, box) : null;
+  if (!data) return; // vuoto, alterato o scritto da chi non ha il codice
   let m: any;
   try {
     m = JSON.parse(data);
   } catch {
     return;
   }
-  if (from.endsWith("/fx")) {
-    if (typeof m?.k !== "string" || !REACTIONS[m.i] || fxSeen.has(m.k)) return;
-    if (fxSeen.size > 300) fxSeen.clear();
-    fxSeen.add(m.k);
-    fxSubs.forEach((f) => f(m.i));
-    return;
-  }
+  if (kind === "fx") return heardFx(m);
   if (engine) {
+    if (typeof m?.id !== "string" || typeof m.at !== "number" || m.at <= (newest[m.id] ?? 0)) return;
+    newest[m.id] = m.at;
     engine.hear(m);
     sync();
     return;
@@ -164,13 +178,15 @@ function open() {
 export async function boot() {
   const [me, prefs] = await Promise.all([load<Me>("me"), load<Prefs>("prefs")]);
   if (prefs) set({ prefs });
-  if (me?.code) await enter(me.code, me.host, me);
+  // I codici corti delle vecchie versioni non erano cifrati: si riparte da zero.
+  if (me?.code?.length === CODE_LENGTH) await enter(me.code, me.host, me);
   else set({ me: { ...view.me, name: me?.name ?? "", face: me?.face ?? view.me.face } });
   set({ booted: true });
 }
 async function enter(code: string, host: boolean, resume?: Me) {
   const me = resume ?? { id: letters(8), name: view.me.name, face: view.me.face, code, host };
   outbox = [];
+  newest = {};
   lastV = 0;
   lastJson = "";
   if (host) {
@@ -179,20 +195,24 @@ async function enter(code: string, host: boolean, resume?: Me) {
   }
   set({ me, state: null, notice: "" });
   keep("me", me);
+  await new Promise((ok) => setTimeout(ok, 30)); // prima la schermata, poi il calcolo della chiave
+  if (view.me.code !== code) return;
+  seal = makeSeal(code);
   open();
   sync();
 }
 export const createRoom = (name: string) => {
   set({ me: { ...view.me, name } });
-  return enter(roomCode(), true);
+  return enter(secretCode(), true);
 };
 /** Cambia il codice finché non è entrato nessuno. */
 export function newCode() {
   if (!engine || engine.s.phase !== "lobby" || engine.s.players.filter((p) => !p.bot).length > 1) return;
-  links.forEach((l) => l.publish(topic("state"), "", true));
+  wipe();
   links.forEach((l) => l.close());
   clearInterval(timer);
-  engine.s.code = roomCode();
+  engine.s.code = secretCode();
+  seal = makeSeal(engine.s.code);
   const me = { ...view.me, code: engine.s.code };
   keep("me", me);
   set({ me });
@@ -211,6 +231,9 @@ export function setPrefs(patch: Partial<Prefs>) {
   set({ prefs });
 }
 export const session = () => view;
+export const setInvite = (invite: string) => {
+  if (!view.me.code) set({ invite }); // a partita in corso un link non ti porta via
+};
 export const joinRoom = (name: string, code: string) => {
   set({ me: { ...view.me, name } });
   return enter(code, false);
@@ -228,16 +251,14 @@ export function send(a: Action) {
   for (const ms of [900, 2500]) setTimeout(() => view.me.code && outbox.at(-1)?.q === q && pushHello(), ms);
 }
 export function leave() {
-  if (engine)
-    links.forEach((l) => {
-      l.publish(topic("state"), JSON.stringify({ closed: true }));
-      l.publish(topic("state"), "", true);
-    });
+  if (engine) post("state", { closed: true });
+  if (engine) wipe();
   else send({ t: "bye" });
   links.forEach((l) => l.close());
   links = [];
   clearInterval(timer);
   engine = null;
+  seal = null;
   keep("game", null);
   const me = { id: "", name: view.me.name, face: view.me.face, code: "", host: false };
   keep("me", me);

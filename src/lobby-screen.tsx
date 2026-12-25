@@ -1,12 +1,20 @@
+import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { Pressable, Share, Switch, TextInput, View } from "react-native";
 import { Avatar } from "./avatar";
 import { PACKS } from "./cards";
 import { enoughCards, MAX_EXTRA, MAX_PLAYERS, State } from "./engine";
+import { inviteLink, showCode } from "./crypto";
+import { QR } from "./qr";
 import { newCode, send, setFace } from "./session";
 import { play } from "./sound";
 import { C, F } from "./theme";
 import { Button, Note, Panel, T, tap, Title } from "./ui";
+
+/** Indirizzo fisso: porta sempre all'ultima versione che ha superato i test. */
+const DOWNLOAD = "https://github.com/teodoroulinici-droid/Shame_on_cards/releases/latest/download/shame-on-cards.apk";
+const invitation = (code: string) =>
+  `Si gioca a Shame on Cards. Lascia la dignità a casa.\n\n1. Non hai l'app? Scarica qui (Android):\n${DOWNLOAD}\n\n2. Copia questo messaggio, apri l'app e tocca "Incolla invito".\n\nCodice: ${showCode(code)}`;
 
 function Choice({ values, value, name, onPick }: { values: number[]; value: number; name: (n: number) => string; onPick: (n: number) => void }) {
   return (
@@ -30,6 +38,7 @@ function Toggle({ title, note, on, locked, onChange }: { title: string; note: st
 export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: string; face: number }) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
   const owner = s.players.find((p) => p.id === s.host)?.name;
   const alone = s.players.filter((p) => !p.bot).length === 1;
   const ghost = s.players.some((p) => p.bot);
@@ -46,17 +55,16 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
   return (
     <View style={{ gap: 14 }}>
       <Panel style={{ alignItems: "center", gap: 10 }}>
-        <T kind="mid" style={{ color: C.dim }}>Dettate questo codice agli amici</T>
-        <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")} style={{ flexDirection: "row", gap: 8 }}>
-          {s.code.split("").map((l, i) => (
-            <View key={i} style={{ width: 60, height: 70, borderRadius: 16, borderCurve: "continuous", backgroundColor: C.dark, borderWidth: 2, borderColor: ["#8FF0D2", "#8FB4FF", "#C79BFF", "#FF9ED8"][i % 4], alignItems: "center", justifyContent: "center" }}>
-              <Title size={32}>{l}</Title>
-            </View>
-          ))}
+        <T kind="mid" style={{ color: C.dim }}>Fate inquadrare questo QR</T>
+        <QR text={inviteLink(s.code)} size={188} />
+        <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")}>
+          <Title size={21} style={{ letterSpacing: 1, color: "#C9B4FF" }}>{showCode(s.code)}</Title>
         </View>
+        <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>Il codice è anche la chiave che cifra la partita: datelo solo a chi gioca.</T>
+        <Button main label="Manda l'invito" onPress={() => void Share.share({ message: invitation(s.code) }).catch(() => {})} style={{ alignSelf: "stretch" }} />
         <View style={{ flexDirection: "row", gap: 10, alignSelf: "stretch" }}>
-          <Button label="Manda agli amici" onPress={() => void Share.share({ message: `Si gioca a Shame on Cards. Apri l'app e scrivi il codice ${s.code}. Lascia la dignità a casa.` }).catch(() => {})} style={{ flex: 1 }} />
-          {host && alone ? <Button label="Altro codice" onPress={() => { play("flip"); newCode(); }} style={{ flex: 1 }} /> : null}
+          <Button label={copied ? "Copiato" : "Copia invito"} onPress={() => { Clipboard.setStringAsync(invitation(s.code)).then(() => setCopied(true)).catch(() => {}); }} style={{ flex: 1 }} />
+          {host && alone ? <Button label="Altro codice" onPress={() => { play("flip"); setCopied(false); newCode(); }} style={{ flex: 1 }} /> : null}
         </View>
       </Panel>
       <Panel>

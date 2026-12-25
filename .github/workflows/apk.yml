@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --outfile=bot.cjs
+      - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --alias:expo-crypto=./test/random.js --outfile=bot.cjs
       - uses: actions/download-artifact@v4
         with: { name: shame-on-cards-apk }
       - run: |
@@ -46,3 +46,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: schermate, path: schermate, if-no-files-found: ignore }
+  pubblica:
+    needs: prova
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: shame-on-cards-apk }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=v$(node -p "require('./app.json').expo.version")
+          gh release view "$V" >/dev/null 2>&1 && gh release upload "$V" shame-on-cards.apk --clobber || gh release create "$V" shame-on-cards.apk --target "$GITHUB_SHA" --title "Shame on Cards $V" --notes "APK per Android. Scarica shame-on-cards.apk e aprilo sul telefono." --latest

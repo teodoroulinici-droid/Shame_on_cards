@@ -7,10 +7,11 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
-import { AppState, View } from "react-native";
+import { AppState, Linking, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { HomeScreen } from "./src/home-screen";
-import { boot, useSession, wake } from "./src/session";
+import { findCode } from "./src/crypto";
+import { boot, setInvite, useSession, wake } from "./src/session";
 import { TableScreen } from "./src/table-screen";
 import { C } from "./src/theme";
 
@@ -21,9 +22,14 @@ export default function App() {
   const { booted, me } = useSession();
   const ready = booted && (loaded || failed);
   useEffect(() => {
-    boot();
+    const invited = (url?: string | null) => {
+      const code = url && findCode(url);
+      if (code) setInvite(code);
+    };
+    boot().then(() => Linking.getInitialURL()).then(invited).catch(() => {});
+    const link = Linking.addEventListener("url", (e) => invited(e.url));
     const sub = AppState.addEventListener("change", (s) => s === "active" && wake());
-    return () => sub.remove();
+    return () => { sub.remove(); link.remove(); };
   }, []);
   useEffect(() => {
     if (ready) SplashScreen.hideAsync().catch(() => {});

@@ -5,6 +5,7 @@ import { Alert, BackHandler, KeyboardAvoidingView, Modal, Pressable, ScrollView,
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "./avatar";
 import { blanks, QUESTIONS } from "./cards";
+import { showCode } from "./crypto";
 import { Confetti, Flip, ReactionBar, ReactionLayer, TimeBar } from "./effects";
 import { answerText, canSwap, enoughCards, RESULT_SECONDS, State } from "./engine";
 import { Lobby } from "./lobby-screen";
@@ -45,7 +46,7 @@ function Menu({ s, host, close }: { s: State; host: boolean; close: () => void }
     <Modal transparent animationType="slide" onRequestClose={close}>
       <Pressable accessibilityLabel="Chiudi il menu" onPress={close} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} />
       <View style={{ backgroundColor: C.panel, borderTopLeftRadius: 26, borderTopRightRadius: 26, padding: 20, paddingBottom: inset.bottom + 20, gap: 12 }}>
-        <Title>Stanza {s.code}</Title>
+        <Title>Stanza {showCode(s.code)}</Title>
         <Row title="Suoni" note="Carte, punti, sconfitte" on={prefs.sound} set={(sound) => setPrefs({ sound })} />
         <Row title="Voce del giudice" note="Quando giudichi tu, il telefono legge le risposte" on={prefs.voice} set={(voice) => { setPrefs({ voice }); if (!voice) hush(); }} />
         {canSkip ? <Button label={s.phase === "play" && Object.keys(s.played).length >= 2 ? "Procedi senza chi manca" : "Salta questo turno"} onPress={() => { close(); send({ t: "skip", round: s.round }); }} /> : null}
@@ -93,7 +94,7 @@ export function TableScreen() {
       <View style={{ flex: 1, justifyContent: "center", padding: 16, gap: 16, width: "100%", maxWidth: 520, alignSelf: "center" }}>
         <Panel style={{ alignItems: "center" }}>
           <Avatar face={me.face} size={76} />
-          <Title style={{ textAlign: "center" }}>{s ? "Sto prendendo posto…" : "Cerco la stanza " + me.code + "…"}</Title>
+          <Title style={{ textAlign: "center" }}>{s ? "Sto prendendo posto…" : "Cerco la stanza…"}</Title>
           <T style={{ textAlign: "center" }}>{notice || (s && s.players.length >= 10 ? "Il tavolo è pieno: ci stanno al massimo 10 giocatori." : "Un attimo.")}</T>
         </Panel>
         <Button label="Torna indietro" onPress={leave} />

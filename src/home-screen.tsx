@@ -1,10 +1,13 @@
+import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
-import { ComponentRef, useRef, useState } from "react";
+import { ComponentRef, useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "./avatar";
 import { ANSWERS, QUESTIONS } from "./cards";
-import { createRoom, joinRoom, setFace, useSession } from "./session";
+import { cleanCode, CODE_LENGTH, findCode, showCode } from "./crypto";
+import { Scanner } from "./qr";
+import { createRoom, joinRoom, setFace, setInvite, useSession } from "./session";
 import { play } from "./sound";
 import { C, F, FOIL } from "./theme";
 import { Button, Note, Panel, QuestionCard, T, tap, Title } from "./ui";
@@ -18,12 +21,12 @@ const Fan = ({ side, text }: { side: 1 | -1; text: string }) => (
 );
 
 export function HomeScreen() {
-  const { me, notice } = useSession();
+  const { me, notice, invite } = useSession();
   const inset = useSafeAreaInsets();
   const [name, setName] = useState(me.name);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const [scan, setScan] = useState(false);
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
 
   const named = () => {
@@ -34,14 +37,32 @@ export function HomeScreen() {
     }
     return n;
   };
-  const type = (t: string) => {
-    const c = t.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
+  const enter = (c: string) => {
     setCode(c);
     setError("");
-    if (c.length < 4) return;
     const n = named();
-    if (n) joinRoom(n, c); // al quarto carattere si entra, senza altri tasti
+    if (n) joinRoom(n, c);
   };
+  const type = (t: string) => {
+    const c = findCode(t) ?? cleanCode(t); // si può incollare anche l'invito intero
+    setCode(c);
+    setError("");
+    if (c.length === CODE_LENGTH && c !== code) enter(c);
+  };
+  const paste = async () => {
+    const c = findCode(await Clipboard.getStringAsync().catch(() => ""));
+    if (c) enter(c);
+    else setError("Negli appunti non c'è un invito. Copia prima il messaggio che ti hanno mandato.");
+  };
+  // Invito aperto da un link o dal QR con la fotocamera del telefono.
+  useEffect(() => {
+    if (!invite) return;
+    setInvite("");
+    setCode(invite);
+    const n = name.trim();
+    if (n) joinRoom(n, invite);
+    else setError("Invito ricevuto. Scrivi il tuo nome e tocca Entra.");
+  }, [invite, name]);
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: inset.top + 8, paddingBottom: inset.bottom + 24, gap: 14, width: "100%", maxWidth: 520, alignSelf: "center" }}>
@@ -68,22 +89,24 @@ export function HomeScreen() {
           <Button main label="Crea una stanza" onPress={() => { const n = named(); if (n) createRoom(n); }} style={{ minHeight: 58 }} />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
-            <T style={{ color: C.dim, fontSize: 14 }}>oppure entra con il codice</T>
+            <T style={{ color: C.dim, fontSize: 14 }}>oppure entra con un invito</T>
             <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
           </View>
-          <Pressable accessible={false} onPress={() => field.current?.focus()} style={{ flexDirection: "row", justifyContent: "center", gap: 10 }}>
-            {[0, 1, 2, 3].map((i) => (
-              <View key={i} style={{ flex: 1, maxWidth: 68, height: 64, borderRadius: 16, borderCurve: "continuous", borderWidth: 2, borderColor: code.length === i ? C.violet : code[i] ? "#C5A6FF" : C.line, backgroundColor: "#0E0E15", alignItems: "center", justifyContent: "center" }}>
-                <Title size={28}>{code[i] ?? ""}</Title>
-              </View>
-            ))}
-            <TextInput ref={field} accessibilityLabel="Codice della stanza, 4 lettere" testID="code" value={code} onChangeText={type} autoCapitalize="characters" autoCorrect={false} autoComplete="off" caretHidden maxLength={4} style={{ position: "absolute", inset: 0, opacity: 0.02, color: "transparent", fontSize: 16 }} />
-          </Pressable>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <Button label="Inquadra il QR" onPress={() => { if (named()) setScan(true); }} style={{ flex: 1 }} />
+            <Button label="Incolla invito" onPress={() => void paste()} style={{ flex: 1 }} />
+          </View>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <TextInput accessibilityLabel="Codice della stanza, 12 caratteri" testID="code" value={showCode(code)} onChangeText={type} autoCapitalize="characters" autoCorrect={false} autoComplete="off" placeholder="ABCD-EFGH-JKMN" placeholderTextColor="#8A8A9A" style={{ flex: 1, minWidth: 0, minHeight: 54, borderWidth: 1, borderColor: code ? C.violet : "#55556A", borderRadius: 14, paddingHorizontal: 12, backgroundColor: "#0E0E15", color: C.ink, fontFamily: F.bold, fontSize: 18, letterSpacing: 1, textAlign: "center" }} />
+            {code.length === CODE_LENGTH ? <Button main label="Entra" onPress={() => enter(code)} /> : null}
+          </View>
+          {code && code.length < CODE_LENGTH ? <T style={{ color: C.dim, fontSize: 14, lineHeight: 19, textAlign: "center" }}>Ancora {CODE_LENGTH - code.length}. Nel codice non ci sono mai I, L, O, 0 e 1.</T> : null}
         </Panel>
         <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>
-          A turno uno giudica, gli altri completano la frase con una carta. Vince la peggiore. Da 3 a 10 persone, {ANSWERS.length} risposte e {QUESTIONS.length} frasi, mai due volte nella stessa partita.{"\n"}Nomi e carte passano da un server pubblico: usate soprannomi.
+          A turno uno giudica, gli altri completano la frase con una carta. Vince la peggiore. Da 3 a 10 persone, {ANSWERS.length} risposte e {QUESTIONS.length} frasi, mai due volte nella stessa partita.{"\n"}Le partite sono cifrate: le legge solo chi ha l'invito.
         </T>
       </ScrollView>
+      {scan ? <Scanner close={() => setScan(false)} onCode={(c) => { setScan(false); enter(c); }} /> : null}
     </KeyboardAvoidingView>
   );
 }

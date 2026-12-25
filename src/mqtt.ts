@@ -17,9 +17,9 @@ const packet = (head: number, body: number[]) => {
   return new Uint8Array([head, ...size, ...body]);
 };
 
-export type Link = { publish: (topic: string, data: string, retain?: boolean) => void; wake: () => void; close: () => void };
+export type Link = { publish: (topic: string, data: Uint8Array, retain?: boolean) => void; wake: () => void; close: () => void };
 
-export function connect(url: string, topics: string[], onMessage: (topic: string, data: string) => void, onOpen: () => void): Link {
+export function connect(url: string, topics: string[], onMessage: (topic: string, data: Uint8Array) => void, onOpen: () => void): Link {
   let ws: WebSocket | null = null;
   let ready = false;
   let closed = false;
@@ -70,7 +70,7 @@ export function connect(url: string, topics: string[], onMessage: (topic: string
         onOpen();
       } else if (type === 3) {
         const at = 2 + (body[0] << 8) + body[1];
-        onMessage(dec.decode(body.slice(2, at)), dec.decode(body.slice(at)));
+        onMessage(dec.decode(body.slice(2, at)), body.slice(at));
       }
     }
   };
@@ -105,7 +105,7 @@ export function connect(url: string, topics: string[], onMessage: (topic: string
 
   return {
     publish(to, data, retain) {
-      if (ready) send(packet(retain ? 0x31 : 0x30, [...str(to), ...enc.encode(data)]));
+      if (ready) send(packet(retain ? 0x31 : 0x30, [...str(to), ...data]));
     },
     // Al ritorno in primo piano il collegamento può essere morto senza avvisare: si riparte pulito.
     wake() {
