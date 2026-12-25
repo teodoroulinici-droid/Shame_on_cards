@@ -10,7 +10,7 @@ import { connect, Link } from "./mqtt";
  * insieme: se uno non risponde la partita continua sull'altro.
  */
 const SERVERS = (process.env.EXPO_PUBLIC_SERVERS ?? "wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt").split(",");
-const ROOT = "shame-on-cards-it/v5/";
+const ROOT = "shame-on-cards-it/v6/";
 
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
 export type Prefs = { sound: boolean; voice: boolean };
@@ -94,7 +94,6 @@ function sync() {
   v = Math.max(v + 1, Date.now());
   keep("game", { ...engine.save(), cards: ANSWERS.length }); // con un mazzo diverso la partita non si riprende
   keep("used", engine.used);
-  keep("extra", engine.s.extra);
   pushState();
   show(JSON.parse(json));
 }
@@ -179,6 +178,7 @@ function open() {
 export async function boot() {
   const [me, prefs] = await Promise.all([load<Me>("me"), load<Prefs>("prefs")]);
   if (prefs) set({ prefs });
+  keep("extra", null); // le versioni vecchie conservavano le carte del gruppo
   // I codici corti delle vecchie versioni non erano cifrati: si riparte da zero.
   if (me?.code?.length === CODE_LENGTH) await enter(me.code, me.host, me);
   else set({ me: { ...view.me, name: me?.name ?? "", face: me?.face ?? view.me.face } });
@@ -191,8 +191,8 @@ async function enter(code: string, host: boolean, resume?: Me) {
   lastV = 0;
   lastJson = "";
   if (host) {
-    const [saved, used, extra] = await Promise.all([resume ? load<Saved & { cards?: number }>("game").then((g) => (g?.cards === ANSWERS.length ? g : null)) : null, load<Used>("used"), load<string[]>("extra")]);
-    engine = new Engine(code, me, used ?? { a: [], q: [] }, saved, extra ?? []);
+    const [saved, used] = await Promise.all([resume ? load<Saved & { cards?: number }>("game").then((g) => (g?.cards === ANSWERS.length ? g : null)) : null, load<Used>("used")]);
+    engine = new Engine(code, me, used ?? { a: [], q: [] }, saved);
   }
   set({ me, state: null, notice: "" });
   keep("me", me);

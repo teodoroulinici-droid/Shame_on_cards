@@ -106,7 +106,7 @@ export function TableScreen() {
       {notice ? <View accessibilityLiveRegion="polite" style={{ backgroundColor: "#3B2A86", padding: 10 }}><T style={{ textAlign: "center", fontSize: 14, lineHeight: 19 }}>{notice}</T></View> : null}
       <Top s={s} meId={me.id} openMenu={() => setMenu(true)} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><Table key={step} s={s} /></KeyboardAvoidingView>
-      <ReactionLayer />
+      {s.phase === "result" ? <ReactionLayer /> : null}
       {s.phase === "end" || (s.phase === "result" && s.winner === me.id) ? <Confetti key={step} /> : null}
       {menu ? <Menu s={s} host={me.host} close={() => setMenu(false)} /> : null}
     </View>
@@ -254,7 +254,6 @@ function Table({ s }: { s: State }) {
           <View style={{ gap: 14 }}>
             <Title size={20} style={{ textAlign: "center" }}>{judge ? "Stavolta giudichi tu" : "Carta giocata"}</Title>
             <T style={{ textAlign: "center", color: C.dim }}>{missing === 1 ? "Ne manca solo uno. Sapete chi è." : `Ne mancano ${missing}. ${wait}`}</T>
-            <ReactionBar />
           </View>
         ) : null}
       </View>
@@ -303,7 +302,6 @@ function Table({ s }: { s: State }) {
       </>
     );
     if (judge && allOpen) bar = <Button main disabled={best < 0 || busy} label={best < 0 ? "Scegli la migliore" : "Vince questa"} onPress={() => { setBusy(true); send({ t: "pick", i: best, round }); }} style={{ flex: 1, minHeight: 56 }} />;
-    else if (!judge) dock = <View style={{ paddingVertical: 10, paddingBottom: inset.bottom + 10 }}><ReactionBar /></View>;
   } else {
     const w = s.players.find((p) => p.id === s.winner);
     body = (

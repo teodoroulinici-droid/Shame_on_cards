@@ -5,6 +5,8 @@ export const HAND = 7;
 export const MAX_PLAYERS = 10;
 export const RESULT_SECONDS = 20;
 const JUDGE_MS = 75000; // senza tocchi del giudice, decide il caso
+/** Di serie si parte cattivi: Senza perdono, Umorismo nero, Demenziale. */
+const DEFAULT_PACKS = [0, 4, 5];
 export const MAX_EXTRA = 40;
 export const GHOST = "CASO";
 const EXTRA = 10000; // da qui in su: carte scritte dal gruppo
@@ -88,7 +90,6 @@ export class Engine {
     me: { id: string; name: string; face: number },
     public used: Used,
     saved?: Saved | null,
-    extra: string[] = [],
     private now: () => number = Date.now,
   ) {
     if (saved && saved.s.code === code) {
@@ -99,9 +100,9 @@ export class Engine {
       this.s.players.forEach((p) => (this.seen[p.id] = this.now()));
     } else {
       this.s = {
-        code, host: me.id, phase: "lobby", goal: 5, seconds: 90, packs: [0, 1, 2, 3, 4],
+        code, host: me.id, phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
         players: [this.seat(me.id, me.name, me.face)], round: 0, judge: "", question: 0,
-        played: {}, order: [], open: [], winner: null, left: 0, dry: false, fate: false, extra, history: [],
+        played: {}, order: [], open: [], winner: null, left: 0, dry: false, fate: false, extra: [], history: [],
       };
     }
   }
