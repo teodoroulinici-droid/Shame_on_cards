@@ -1,7 +1,8 @@
 import * as Clipboard from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import { ComponentRef, useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Pressable, ScrollView, TextInput, View } from "react-native";
+import { KeyboardAvoidingView, Linking, Pressable, ScrollView, TextInput, View } from "react-native";
+import { DOWNLOAD, useUpdate, VERSION } from "./update";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "./avatar";
 import { ANSWERS, QUESTIONS } from "./cards";
@@ -21,6 +22,7 @@ const Fan = ({ side, text }: { side: 1 | -1; text: string }) => (
 );
 
 export function HomeScreen() {
+  const update = useUpdate();
   const { me, notice, invite } = useSession();
   const inset = useSafeAreaInsets();
   const [name, setName] = useState(me.name);
@@ -74,6 +76,13 @@ export function HomeScreen() {
             {"\n\n"}La serata la rovina <T kind="bold" style={{ color: C.violet }}>_____</T>.
           </QuestionCard>
         </View>
+        {update ? (
+          <Panel style={{ borderColor: C.lime }}>
+            <Title size={18}>È uscita la versione {update}</Title>
+            <T style={{ color: C.dim }}>Con versioni diverse non ci si trova. Aggiornatela tutti prima di giocare.</T>
+            <Button main label="Scarica l'aggiornamento" onPress={() => void Linking.openURL(DOWNLOAD).catch(() => {})} />
+          </Panel>
+        ) : null}
         <Panel>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
             <Pressable testID="face" accessibilityRole="button" accessibilityLabel="Cambia faccia" onPress={() => { tap(); play("pop"); setFace(Math.floor(Math.random() * 216)); }} style={({ pressed }) => ({ alignItems: "center", gap: 2, transform: [{ scale: pressed ? 0.92 : 1 }] })}>
@@ -103,7 +112,7 @@ export function HomeScreen() {
           {code && code.length < CODE_LENGTH ? <T style={{ color: C.dim, fontSize: 14, lineHeight: 19, textAlign: "center" }}>Ancora {CODE_LENGTH - code.length}. Nel codice non ci sono mai I, L, O, 0 e 1.</T> : null}
         </Panel>
         <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>
-          A turno uno giudica, gli altri completano la frase con una carta. Vince la peggiore. Da 3 a 10 persone, {ANSWERS.length} risposte e {QUESTIONS.length} frasi, mai due volte nella stessa partita.{"\n"}Le partite sono cifrate: le legge solo chi ha l'invito.
+          A turno uno giudica, gli altri completano la frase con una carta. Vince la peggiore. Da 3 a 10 persone, {ANSWERS.length} risposte e {QUESTIONS.length} frasi, mai due volte nella stessa partita.{"\n"}Le partite sono cifrate: le legge solo chi ha l'invito.{"\n"}Versione {VERSION}
         </T>
       </ScrollView>
       {scan ? <Scanner close={() => setScan(false)} onCode={(c) => { setScan(false); enter(c); }} /> : null}

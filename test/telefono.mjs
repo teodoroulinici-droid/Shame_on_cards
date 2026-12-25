@@ -36,7 +36,7 @@ const until = async (f, what, ms = 60000) => {
   throw Error(`non trovo: ${what}. A schermo: ${l.map((n) => n.t).filter(Boolean).join(" | ")}`);
 };
 const bot = (i, code) => {
-  const c = fork("bot.cjs", [], { env: { ...process.env, STORE: `/tmp/b${i}.json`, BOT: JSON.stringify({ name: "Bot" + i, code, sets: [{ t: "set", goal: 3, seconds: 0 }] }) } });
+  const c = fork("bot.cjs", [], { env: { ...process.env, STORE: `/tmp/b${i}.json`, BOT: JSON.stringify({ name: "Bot" + i, code, sets: [{ t: "set", goal: 3, seconds: 0, twists: false }] }) } });
   c.on("message", (m) => { if (m.code) c.code = m.code; if (m.st) c.st = m.st; if (m.crash) note("error", "bot: " + m.crash); });
   return c;
 };

@@ -6,13 +6,12 @@ import { PACKS } from "./cards";
 import { enoughCards, MAX_EXTRA, MAX_PLAYERS, State } from "./engine";
 import { inviteLink, showCode } from "./crypto";
 import { QR } from "./qr";
-import { newCode, send, setFace } from "./session";
+import { forgive, newCode, send, setFace, useSession } from "./session";
 import { play } from "./sound";
 import { C, F } from "./theme";
+import { DOWNLOAD } from "./update";
 import { Button, Note, Panel, T, tap, Title } from "./ui";
 
-/** Indirizzo fisso: porta sempre all'ultima versione che ha superato i test. */
-const DOWNLOAD = "https://github.com/teodoroulinici-droid/Shame_on_cards/releases/latest/download/shame-on-cards.apk";
 const invitation = (code: string) =>
   `Si gioca a Shame on Cards. Lascia la dignità a casa.\n\n1. Non hai l'app? Scarica qui (Android):\n${DOWNLOAD}\n\n2. Copia questo messaggio, apri l'app e tocca "Incolla invito".\n\nCodice: ${showCode(code)}`;
 
@@ -36,6 +35,7 @@ function Toggle({ title, note, on, locked, onChange }: { title: string; note: st
 }
 
 export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: string; face: number }) {
+  const { banned } = useSession();
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -112,7 +112,14 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
             {host ? <Choice values={[45, 90, 0]} value={s.seconds} name={(n) => (n ? String(n) : "Senza")} onPick={(seconds) => send({ t: "set", seconds })} /> : null}
           </>
         ) : null}
+        <Toggle title="Turni speciali" note="Ogni tanto cambia una regola: il punto vale doppio, giudicate tutti insieme, o la risposta la inventate voi." on={s.twists} locked={!host} onChange={(on) => send({ t: "set", twists: on })} />
         <Toggle title="Gioca anche il Caso" note="Un giocatore finto che butta giù carte a occhi chiusi. Se vince, fatevi due domande. Si può giocare anche in due." on={ghost} locked={!host} onChange={(on) => send({ t: "set", ghost: on })} />
+        {host && banned ? (
+          <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 12, gap: 8 }}>
+            <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>{banned === 1 ? "Una carta bocciata, non esce più." : `${banned} carte bocciate, non escono più.`} Vale su questo telefono.</T>
+            <Button label="Riammettile tutte" onPress={forgive} />
+          </View>
+        ) : null}
         {enoughCards(s) ? null : <Note>Troppo poche carte per tutti: aggiungi un mazzo o abbassa i punti.</Note>}
       </Panel>
     </View>

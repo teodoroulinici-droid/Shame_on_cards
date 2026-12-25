@@ -17,7 +17,7 @@ const packet = (head: number, body: number[]) => {
   return new Uint8Array([head, ...size, ...body]);
 };
 
-export type Link = { publish: (topic: string, data: Uint8Array, retain?: boolean) => void; wake: () => void; close: () => void };
+export type Link = { publish: (topic: string, data: Uint8Array, retain?: boolean) => void; wake: () => void; alive: () => boolean; close: () => void };
 
 export function connect(url: string, topics: string[], onMessage: (topic: string, data: Uint8Array) => void, onOpen: () => void): Link {
   let ws: WebSocket | null = null;
@@ -107,6 +107,7 @@ export function connect(url: string, topics: string[], onMessage: (topic: string
     publish(to, data, retain) {
       if (ready) send(packet(retain ? 0x31 : 0x30, [...str(to), ...data]));
     },
+    alive: () => ready && Date.now() - heard < 20000,
     // Al ritorno in primo piano il collegamento può essere morto senza avvisare: si riparte pulito.
     wake() {
       if (closed) return;

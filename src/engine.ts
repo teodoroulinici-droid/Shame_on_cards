@@ -1,6 +1,6 @@
 import { ANSWERS, blanks, Card, QUESTIONS } from "./cards";
 
-/** Regole del gioco. Gira solo sul telefono di chi crea la stanza. */
+/** Regole del gioco. Gira sul telefono di chi ospita; se sparisce, un altro prende il suo posto. */
 export const HAND = 7;
 export const MAX_PLAYERS = 10;
 export const RESULT_SECONDS = 20;
@@ -10,6 +10,7 @@ const DEFAULT_PACKS = [0, 4, 5];
 export const MAX_EXTRA = 40;
 export const GHOST = "CASO";
 const EXTRA = 10000; // da qui in su: carte scritte dal gruppo
+const WRITTEN = 20000; // da qui in su: risposte inventate nei turni "Scrivila tu"
 const OFFLINE_MS = 22000;
 
 export type Player = {
@@ -21,11 +22,27 @@ export type Player = {
   hand: number[];
   on: boolean;
   swap: boolean; // può ancora cambiare mano
+  toss: number; // ultimo turno in cui ha scartato una carta
   auto: boolean; // carta scelta dal caso a tempo scaduto
 };
+export type Special = "none" | "double" | "all" | "write";
+export type Round = { q: number; cards: number[]; name: string; id: string; judge: string; lost: string[]; bets: string[] };
 export type State = {
   code: string;
   host: string;
+  term: number; // cresce a ogni passaggio di mano: vince il più alto
+  match: string;
+  pool: number; // risposte disponibili con i mazzi scelti
+  twists: boolean;
+  special: Special;
+  turnOf: string; // ultimo giudice, per la rotazione
+  texts: string[];
+  votes: Record<string, number>;
+  bets: string[];
+  gain: number;
+  tie: boolean;
+  bad: number[];
+  badQ: number[];
   phase: "lobby" | "play" | "judge" | "result" | "end";
   goal: number;
   seconds: number;
@@ -42,15 +59,20 @@ export type State = {
   dry: boolean;
   fate: boolean; // il giudice era assente: ha deciso il caso
   extra: string[]; // carte scritte dal gruppo
-  history: { q: number; cards: number[]; name: string }[];
+  history: Round[];
 };
 export type Action =
-  | { t: "set"; packs?: number[]; goal?: number; seconds?: number; ghost?: boolean }
+  | { t: "set"; packs?: number[]; goal?: number; seconds?: number; ghost?: boolean; twists?: boolean }
   | { t: "add"; text: string }
   | { t: "del"; text: string }
   | { t: "face"; face: number }
   | { t: "start" }
-  | { t: "play"; cards: number[]; round: number }
+  | { t: "play"; cards: number[]; round: number; bet?: boolean }
+  | { t: "write"; text: string; round: number; bet?: boolean }
+  | { t: "toss"; card: number; round: number }
+  | { t: "vote"; i: number; round: number }
+  | { t: "bad"; card: number; on: boolean }
+  | { t: "badQ"; on: boolean; round: number }
   | { t: "swap"; round: number }
   | { t: "open"; i: number }
   | { t: "pick"; i: number; round: number }
@@ -59,7 +81,9 @@ export type Action =
   | { t: "again" }
   | { t: "bye" };
 export type Hello = { id: string; name: string; face: number; acts: (Action & { q: number })[] };
-export type Used = { a: string[]; q: string[] };
+/** Memoria del telefono: carte già viste, bocciate e vincenti. Mai le carte scritte dal gruppo. */
+export type Memory = { a: string[]; q: string[]; ban: string[]; wins: Record<string, number>; match: string; n: number };
+export const newMemory = (): Memory => ({ a: [], q: [], ban: [], wins: {}, match: "", n: 0 });
 export type Saved = { s: State; deck: { a: number[]; q: number[] }; last: Record<string, number>; deadline: number };
 
 const rnd = (n: number) => Math.floor(Math.random() * n);
@@ -71,9 +95,11 @@ export const shuffle = <T,>(list: T[]) => {
   }
   return a;
 };
-export const answerText = (s: State, card: number) => (card >= EXTRA ? s.extra[card - EXTRA] : ANSWERS[card]?.t) ?? "Carta smarrita";
+export const answerText = (s: State, card: number) => (card >= WRITTEN ? s.texts[card - WRITTEN] : card >= EXTRA ? s.extra[card - EXTRA] : ANSWERS[card]?.t) ?? "Carta smarrita";
 export const enoughCards = (s: State) =>
-  ANSWERS.filter((c) => s.packs.includes(c.p)).length + s.extra.length >= s.players.length * HAND + (s.players.length - 1) * s.goal;
+  s.pool >= s.players.length * HAND + (s.players.length - 1) * s.goal;
+export const isStock = (card: number) => card < EXTRA;
+export const canToss = (s: State, p: Player) => p.toss !== s.round && s.left > s.players.length;
 export const canSwap = (s: State) => s.left >= HAND + s.players.length * 2;
 
 const isInts = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
@@ -84,11 +110,12 @@ export class Engine {
   last: Record<string, number> = {};
   deadline = 0;
   private seen: Record<string, number> = {};
+  private lastTick = 0;
 
   constructor(
     code: string,
     me: { id: string; name: string; face: number },
-    public used: Used,
+    public memory: Memory,
     saved?: Saved | null,
     private now: () => number = Date.now,
   ) {
@@ -100,11 +127,47 @@ export class Engine {
       this.s.players.forEach((p) => (this.seen[p.id] = this.now()));
     } else {
       this.s = {
-        code, host: me.id, phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
+        code, host: me.id, term: 1, match: "", pool: 0, twists: true, special: "none", turnOf: "", texts: [], votes: {}, bets: [], gain: 1, tie: false, bad: [], badQ: [], phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
         players: [this.seat(me.id, me.name, me.face)], round: 0, judge: "", question: 0,
         played: {}, order: [], open: [], winner: null, left: 0, dry: false, fate: false, extra: [], history: [],
       };
     }
+    this.count();
+  }
+
+  /** Continua una partita ospitata da un altro telefono. Il mazzo si ricompone senza le carte già viste. */
+  static takeOver(s: State, me: { id: string; name: string; face: number }, memory: Memory, seen: { a: Set<number>; q: Set<number> }, last: Record<string, number>, now: () => number = Date.now) {
+    const old = s.host;
+    const copy: State = { ...JSON.parse(JSON.stringify(s)), host: me.id, term: s.term + 1 };
+    const e = new Engine(s.code, me, memory, { s: copy, deck: { a: [], q: [] }, last: { ...last }, deadline: 0 }, now);
+    const gone = new Set([...seen.a, ...copy.players.flatMap((p) => p.hand), ...Object.values(copy.played).flat(), ...copy.history.flatMap((h) => h.cards)]);
+    const asked = new Set([...seen.q, copy.question, ...copy.history.map((h) => h.q)]);
+    e.deck = { a: e.answers().filter((c) => !gone.has(c)), q: e.build(QUESTIONS, "q").filter((c) => !asked.has(c)) };
+    copy.left = e.deck.a.length;
+    copy.players.forEach((p) => {
+      if (p.id === old && old !== me.id) p.on = false;
+      if (p.id === me.id) p.on = true;
+    });
+    e.deadline = copy.phase === "play" ? (copy.seconds ? now() + copy.seconds * 1000 : 0) : now() + (copy.phase === "judge" ? JUDGE_MS : RESULT_SECONDS * 1000);
+    e.check();
+    e.checkVotes();
+    return e;
+  }
+  /** Chi ospita esce ma lascia il tavolo a un altro. */
+  handOver() {
+    const s = this.s;
+    const next = s.players.find((p) => p.on && !p.bot && p.id !== s.host);
+    if (!next) return false;
+    const me = this.find(s.host)!;
+    s.host = next.id;
+    s.term++;
+    this.act(me.id, { t: "bye" });
+    return true;
+  }
+  count() {
+    const s = this.s;
+    const ban = new Set(this.memory.ban);
+    s.pool = ANSWERS.filter((c) => s.packs.includes(c.p) && !ban.has(c.t)).length + s.extra.length;
   }
 
   save(): Saved {
@@ -112,7 +175,7 @@ export class Engine {
   }
 
   private seat(id: string, name: string, face: number): Player {
-    return { id, name, face: Number.isInteger(face) ? Math.abs(face) % 216 : 0, score: 0, hand: [], on: true, swap: true, auto: false };
+    return { id, name, face: Number.isInteger(face) ? Math.abs(face) % 216 : 0, score: 0, hand: [], on: true, swap: true, toss: 0, auto: false };
   }
   private find(id: string) {
     return this.s.players.find((p) => p.id === id);
@@ -122,20 +185,26 @@ export class Engine {
   }
 
   /** Prima le carte mai viste, poi le viste da più tempo. Mai doppioni nella stessa partita. */
-  private build(all: Card[], used: string[]) {
-    const ids = all.map((_, i) => i).filter((i) => this.s.packs.includes(all[i].p));
-    const old = ids.filter((i) => used.includes(all[i].t));
-    old.sort((x, y) => used.indexOf(all[x].t) - used.indexOf(all[y].t));
-    return [...shuffle(ids.filter((i) => !used.includes(all[i].t))), ...old];
+  private build(all: Card[], kind: "a" | "q") {
+    const { ban, wins } = this.memory;
+    const banned = new Set(ban);
+    const at = new Map(this.memory[kind].map((t, i) => [t, i]));
+    const ids = all.map((_, i) => i).filter((i) => this.s.packs.includes(all[i].p) && !banned.has(all[i].t));
+    const won = (i: number) => (kind === "a" ? wins[all[i].t] ?? 0 : 0);
+    // Le carte che hanno vinto più volte ogni tanto rientrano tra le nuove.
+    const hot = new Set(ids.filter((i) => at.has(all[i].t) && won(i) >= 2 && Math.random() < 0.2));
+    const old = ids.filter((i) => at.has(all[i].t) && !hot.has(i));
+    old.sort((x, y) => at.get(all[x].t)! - won(x) * 80 - (at.get(all[y].t)! - won(y) * 80));
+    return [...shuffle(ids.filter((i) => !at.has(all[i].t) || hot.has(i))), ...old];
   }
   private answers() {
-    const pile = this.build(ANSWERS, this.used.a);
+    const pile = this.build(ANSWERS, "a");
     // Le carte del gruppo finiscono tra le prime, altrimenti non uscirebbero mai.
     const top = pile.splice(0, this.s.players.length * HAND + 20);
     return [...shuffle([...top, ...this.s.extra.map((_, i) => EXTRA + i)]), ...pile];
   }
   private mark(kind: "a" | "q", text: string) {
-    this.used[kind] = [...this.used[kind].filter((t) => t !== text), text];
+    this.memory[kind] = [...this.memory[kind].filter((t) => t !== text), text];
   }
   private deal(p: Player) {
     while (p.hand.length < HAND && this.deck.a.length) {
@@ -147,9 +216,21 @@ export class Engine {
 
   private turn() {
     const s = this.s;
-    const from = s.players.findIndex((p) => p.id === s.judge);
-    const ring = s.players.map((_, k) => s.players[(from + 1 + k) % s.players.length]);
-    s.judge = (ring.find((p) => p.on && !p.bot) ?? s.players[0]).id;
+    const humans = this.here.filter((p) => !p.bot).length;
+    const before = s.special;
+    const kinds: Special[] = humans >= 3 ? ["double", "all", "write"] : ["double", "write"];
+    s.special = s.twists && s.round >= 1 && before === "none" && Math.random() < 0.3 ? kinds[rnd(kinds.length)] : "none";
+    if (s.special === "write") {
+      const k = this.deck.q.findIndex((c) => blanks(QUESTIONS[c]) === 1); // si inventa una risposta sola
+      if (k > 0) this.deck.q.unshift(...this.deck.q.splice(k, 1));
+      if (k < 0) s.special = "none";
+    }
+    if (s.special === "all") s.judge = "";
+    else {
+      const from = s.players.findIndex((p) => p.id === s.turnOf);
+      const ring = s.players.map((_, k) => s.players[(from + 1 + k) % s.players.length]);
+      s.judge = s.turnOf = (ring.find((p) => p.on && !p.bot) ?? s.players[0]).id;
+    }
     s.players.forEach((p) => {
       p.auto = false;
       this.deal(p);
@@ -161,7 +242,7 @@ export class Engine {
     }
     s.question = this.deck.q.shift()!;
     this.mark("q", QUESTIONS[s.question].t);
-    Object.assign(s, { played: {}, order: [], open: [], winner: null, fate: false, left: this.deck.a.length, phase: "play" });
+    Object.assign(s, { played: {}, order: [], open: [], winner: null, fate: false, tie: false, votes: {}, bets: [], gain: 1, left: this.deck.a.length, phase: "play" });
     s.round++;
     this.deadline = s.seconds ? this.now() + s.seconds * 1000 : 0;
     s.players.filter((p) => p.bot).forEach((p) => this.random(p));
@@ -173,16 +254,35 @@ export class Engine {
   }
   private toJudge() {
     this.s.order = shuffle(Object.keys(this.s.played));
-    this.s.open = [];
+    this.s.open = this.s.special === "all" ? this.s.order.map((_, i) => i) : [];
     this.s.phase = "judge";
     this.deadline = this.now() + JUDGE_MS;
+    this.checkVotes();
+  }
+  private checkVotes() {
+    const s = this.s;
+    if (s.phase !== "judge" || s.special !== "all") return;
+    const voters = this.here.filter((p) => !p.bot && s.order.some((id) => id !== p.id));
+    if (voters.every((p) => s.votes[p.id] !== undefined)) this.tally();
+  }
+  private tally() {
+    const s = this.s;
+    const sum = s.order.map((_, i) => Object.values(s.votes).filter((x) => x === i).length);
+    const top = Math.max(...sum);
+    const best = sum.flatMap((n, i) => (n === top ? [i] : []));
+    s.tie = best.length > 1;
+    this.award(best[rnd(best.length)]);
   }
   private award(i: number) {
     const s = this.s;
     s.winner = s.order[i];
     const w = this.find(s.winner);
-    if (w) w.score++;
-    s.history.push({ q: s.question, cards: s.played[s.winner], name: w?.name ?? "Qualcuno" });
+    const bet = s.bets.includes(s.winner);
+    s.gain = (s.special === "double" ? 2 : 1) + (bet ? 1 : 0);
+    if (w) w.score += s.gain;
+    const lost = s.order.filter((id) => id !== s.winner);
+    for (const p of s.players) if (lost.includes(p.id) && s.bets.includes(p.id)) p.score = Math.max(0, p.score - 1);
+    s.history.push({ q: s.question, cards: s.played[s.winner], name: w?.name ?? "Qualcuno", id: s.winner, judge: s.judge, lost, bets: s.bets });
     this.deadline = this.now() + RESULT_SECONDS * 1000;
     s.phase = "result";
   }
@@ -205,6 +305,8 @@ export class Engine {
         if (a.packs?.length) s.packs = a.packs;
         if (a.goal) s.goal = a.goal;
         if (a.seconds !== undefined) s.seconds = a.seconds;
+        if (a.twists !== undefined) s.twists = a.twists;
+        this.count();
         if (a.ghost !== undefined) {
           s.players = s.players.filter((x) => !x.bot);
           if (a.ghost && s.players.length < MAX_PLAYERS) s.players.push({ ...this.seat(GHOST, "Il Caso", 0), bot: true });
@@ -216,10 +318,12 @@ export class Engine {
         if (s.phase !== "lobby" || text.length < 2 || s.extra.length >= MAX_EXTRA) return;
         if (s.extra.some(same) || ANSWERS.some((c) => same(c.t))) return;
         s.extra = [...s.extra, text[0].toUpperCase() + text.slice(1)];
+        this.count();
         return;
       }
       case "del":
         if (boss && s.phase === "lobby") s.extra = s.extra.filter((t) => t !== a.text);
+        this.count();
         return;
       case "face":
         if (Number.isInteger(a.face)) p.face = Math.abs(a.face) % 216;
@@ -227,23 +331,52 @@ export class Engine {
       case "start":
         if (!boss || s.phase !== "lobby" || this.here.length < 3 || this.here.filter((x) => !x.bot).length < 2 || !enoughCards(s)) return;
         s.players = this.here;
-        s.players.forEach((x) => Object.assign(x, { hand: [], score: 0, swap: true }));
-        this.deck = { a: this.answers(), q: this.build(QUESTIONS, this.used.q) };
+        s.players.forEach((x) => Object.assign(x, { hand: [], score: 0, swap: true, toss: 0 }));
+        this.deck = { a: this.answers(), q: this.build(QUESTIONS, "q") };
         s.round = 0;
         s.dry = false;
         s.history = [];
-        s.judge = shuffle(s.players.filter((x) => !x.bot))[0].id;
+        Object.assign(s, { match: Math.random().toString(36).slice(2, 10), texts: [], bad: [], badQ: [], special: "none" });
+        s.turnOf = shuffle(s.players.filter((x) => !x.bot))[0].id;
         return this.turn();
       case "play": {
-        if (s.phase !== "play" || judge || s.played[id] || a.round !== s.round || !isInts(a.cards)) return;
+        if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || a.round !== s.round || !isInts(a.cards)) return;
         if (a.cards.length !== blanks(QUESTIONS[s.question]) || new Set(a.cards).size !== a.cards.length) return;
         if (!a.cards.every((c) => p.hand.includes(c))) return;
         s.played[id] = a.cards;
         p.hand = p.hand.filter((c) => !a.cards.includes(c));
+        if (a.bet && p.score > 0) s.bets = [...s.bets, id];
         return this.check();
       }
+      case "write": {
+        const text = String(a.text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+        if (s.phase !== "play" || s.special !== "write" || judge || s.played[id] || a.round !== s.round || !text) return;
+        s.texts = [...s.texts, text[0].toUpperCase() + text.slice(1).replace(/[.\s]+$/, "")];
+        s.played[id] = [WRITTEN + s.texts.length - 1];
+        if (a.bet && p.score > 0) s.bets = [...s.bets, id];
+        return this.check();
+      }
+      case "toss":
+        if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || a.round !== s.round || !canToss(s, p) || !p.hand.includes(a.card)) return;
+        p.toss = s.round;
+        p.hand = p.hand.filter((c) => c !== a.card);
+        this.deal(p);
+        s.left = this.deck.a.length;
+        return;
+      case "vote":
+        if (s.phase !== "judge" || s.special !== "all" || a.round !== s.round || !s.order[a.i] || s.order[a.i] === id) return;
+        s.votes = { ...s.votes, [id]: a.i };
+        return this.checkVotes();
+      case "bad":
+        if (s.phase !== "result" || !isStock(a.card) || !Object.values(s.played).flat().includes(a.card)) return;
+        s.bad = a.on ? [...new Set([...s.bad, a.card])] : s.bad.filter((c) => c !== a.card);
+        return;
+      case "badQ":
+        if (s.phase !== "result" || a.round !== s.round) return;
+        s.badQ = a.on ? [...new Set([...s.badQ, s.question])] : s.badQ.filter((c) => c !== s.question);
+        return;
       case "swap":
-        if (s.phase !== "play" || judge || s.played[id] || !p.swap || a.round !== s.round || !canSwap(s)) return;
+        if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || !p.swap || a.round !== s.round || !canSwap(s)) return;
         p.swap = false;
         p.hand = [];
         this.deal(p);
@@ -270,7 +403,8 @@ export class Engine {
         return;
       case "again":
         if (!boss || s.phase !== "end") return;
-        s.phase = "lobby";
+        Object.assign(s, { phase: "lobby", bad: [], badQ: [] });
+        this.count();
         s.players.forEach((x) => Object.assign(x, { score: 0, hand: [] }));
         return;
       case "bye": {
@@ -280,6 +414,7 @@ export class Engine {
         if (mid) this.turn();
         s.players = s.players.filter((x) => x.id !== id);
         this.check();
+        this.checkVotes();
       }
     }
   }
@@ -311,11 +446,20 @@ export class Engine {
   tick() {
     const s = this.s;
     const t = this.now();
+    // App ferma in tasca: il tempo perso non conta, altrimenti risulterebbero tutti assenti.
+    const gap = this.lastTick && t - this.lastTick > 8000 ? t - this.lastTick : 0;
+    this.lastTick = t;
+    if (gap) {
+      for (const k in this.seen) this.seen[k] += gap;
+      if (this.deadline) this.deadline += gap;
+    }
     for (const p of s.players) {
       if (p.id === s.host || p.bot || !p.on || t - (this.seen[p.id] ?? 0) < OFFLINE_MS) continue;
       p.on = false;
       this.check();
+      this.checkVotes();
     }
+    if (s.phase === "judge" && s.special === "all") return void (t > this.deadline && this.tally());
     if (s.phase === "judge" && (t > this.deadline || !this.find(s.judge)?.on)) {
       s.open = s.order.map((_, i) => i);
       s.fate = true;

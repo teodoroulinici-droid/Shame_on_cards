@@ -1,6 +1,8 @@
 /** Mette insieme frase e carta come farebbe una persona: "per colpa di" + "il cane" = "per colpa del cane". */
 const JOIN: Record<string, string> = { di: "de", a: "a", da: "da", in: "ne", su: "su" };
-const lower = (t: string) => (/^(Dio|Satana|San)\b/.test(t) ? t : t[0].toLowerCase() + t.slice(1));
+// Minuscola solo davanti ad articoli e simili: i nomi propri ("Marco che cucina") restano maiuscoli.
+const SMALL = /^(il|lo|la|i|gli|le|un|uno|una|mio|mia|miei|mie|tuo|tua|suo|sua|due|tre|quattro|dodici|sette|mille|quel|quella|quello|questo|questa|chi|che|quando|essere|fare|avere) |^(l'|un'|quell')/i;
+const lower = (t: string) => (SMALL.test(t) ? t[0].toLowerCase() + t.slice(1) : t);
 
 function fuse(prep: string, article: string) {
   const root = JOIN[prep.toLowerCase()];

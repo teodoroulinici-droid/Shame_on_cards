@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
-import { ANSWERS } from "./cards";
-import { Action, Engine, Hello, RESULT_SECONDS, Saved, State, Used } from "./engine";
+import { ANSWERS, QUESTIONS } from "./cards";
+import { Action, Engine, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
 import { CODE_LENGTH, makeSeal, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
 
@@ -10,7 +10,7 @@ import { connect, Link } from "./mqtt";
  * insieme: se uno non risponde la partita continua sull'altro.
  */
 const SERVERS = (process.env.EXPO_PUBLIC_SERVERS ?? "wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt").split(",");
-const ROOT = "shame-on-cards-it/v6/";
+const ROOT = "shame-on-cards-it/v7/";
 
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
 export type Prefs = { sound: boolean; voice: boolean };
@@ -21,10 +21,12 @@ export type View = {
   state: State | null;
   notice: string;
   roundEnds: number;
+  toast: string;
+  banned: number;
   invite: string; // codice arrivato da un link
 };
 
-let view: View = { booted: false, prefs: { sound: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", roundEnds: 0, invite: "" };
+let view: View = { booted: false, prefs: { sound: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", roundEnds: 0, toast: "", banned: 0, invite: "" };
 const subs = new Set<() => void>();
 const set = (patch: Partial<View>) => {
   view = { ...view, ...patch };
@@ -57,6 +59,11 @@ let heardAt = 0;
 let joinedAt = 0;
 let v = 0;
 let sentAt = 0;
+let memory: Memory = newMemory();
+let acks: Record<string, number> = {}; // ultime mosse già applicate da chi ospita
+let upSince = 0;
+let seen = { a: new Set<number>(), q: new Set<number>(), match: "" };
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let newest: Record<string, number> = {}; // contro chi rimanda messaggi vecchi
 
 type Kind = "state" | "acts" | "fx";
@@ -72,14 +79,68 @@ function post(kind: Kind, data: unknown, retain = false) {
 /** Toglie dai server l'ultimo stato rimasto in memoria. */
 const wipe = () => links.forEach((l) => l.publish(topic("state"), EMPTY, true));
 
+const whoIs = (s: State | null, id?: string) => s?.players.find((p) => p.id === id)?.name ?? "Chi ospita";
+function toast(text: string) {
+  set({ toast: text });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => set({ toast: "" }), 6000);
+}
+const saveMemory = () => {
+  keep("used", memory);
+  if (view.banned !== memory.ban.length) set({ banned: memory.ban.length });
+};
+/** Ogni telefono impara dalla partita, così la memoria resta anche se la prossima volta ospita un altro. */
+function learn(s: State) {
+  if (!s.match) return;
+  if (memory.match !== s.match) Object.assign(memory, { match: s.match, n: 0 });
+  if (seen.match !== s.match) seen = { a: new Set(), q: new Set(), match: s.match };
+  if (s.phase === "lobby") return;
+  const cards = [...s.players.flatMap((p) => p.hand), ...Object.values(s.played).flat()];
+  cards.forEach((c) => seen.a.add(c));
+  seen.q.add(s.question);
+  let dirty = false;
+  const note = (kind: "a" | "q", t: string) => {
+    if (memory[kind].at(-1) === t) return;
+    memory[kind] = [...memory[kind].filter((x) => x !== t), t];
+    dirty = true;
+  };
+  if (!engine && s.phase === "result" && s.history.length > memory.n) {
+    note("q", QUESTIONS[s.question].t);
+    Object.values(s.played).flat().filter(isStock).forEach((c) => note("a", ANSWERS[c].t));
+  }
+  for (const h of s.history.slice(memory.n)) {
+    for (const c of h.cards.filter(isStock)) memory.wins[ANSWERS[c].t] = (memory.wins[ANSWERS[c].t] ?? 0) + 1;
+    dirty = true;
+  }
+  memory.n = s.history.length;
+  // Le bocciature diventano definitive quando finisce la pausa: fino ad allora si può cambiare idea.
+  if (s.phase !== "result") {
+    const out = [...s.bad.map((c) => ANSWERS[c].t), ...s.badQ.map((c) => QUESTIONS[c].t)].filter((t) => !memory.ban.includes(t));
+    if (out.length) {
+      memory.ban = [...memory.ban, ...out];
+      dirty = true;
+    }
+  }
+  if (dirty) saveMemory();
+}
+/** Riammette le carte bocciate su questo telefono. */
+export function forgive() {
+  memory.ban = [];
+  saveMemory();
+  engine?.count();
+  sync();
+}
+
 function show(s: State) {
   const old = view.state;
-  const fresh = !old || old.round !== s.round || old.phase !== s.phase;
+  if (old && old.host !== s.host && old.match === s.match) toast(s.host === view.me.id ? "Adesso la partita è sul tuo telefono: tieni l'app aperta." : `Adesso la partita è sul telefono di ${whoIs(s, s.host)}.`);
+  learn(s);
+  const fresh = !old || old.host !== s.host || old.round !== s.round || old.phase !== s.phase;
   set({ state: s, notice: "", roundEnds: fresh ? Date.now() + (s.phase === "result" ? RESULT_SECONDS : s.seconds) * 1000 : view.roundEnds });
 }
 function pushState() {
   if (!engine) return;
-  post("state", { v, s: engine.s }, true);
+  post("state", { v, s: engine.s, last: engine.last }, true);
 }
 function pushHello() {
   const { id, name, face } = view.me;
@@ -93,7 +154,6 @@ function sync() {
   lastJson = json;
   v = Math.max(v + 1, Date.now());
   keep("game", { ...engine.save(), cards: ANSWERS.length }); // con un mazzo diverso la partita non si riprende
-  keep("used", engine.used);
   pushState();
   show(JSON.parse(json));
 }
@@ -127,6 +187,8 @@ function receive(from: string, box: Uint8Array) {
     return;
   }
   if (kind === "fx") return heardFx(m);
+  if (kind === "state" && engine) return rival(m);
+  if (kind === "acts" && !engine) return;
   if (engine) {
     if (typeof m?.id !== "string" || typeof m.at !== "number" || m.at <= (newest[m.id] ?? 0)) return;
     newest[m.id] = m.at;
@@ -134,28 +196,72 @@ function receive(from: string, box: Uint8Array) {
     sync();
     return;
   }
-  if (m?.closed && heardAt) {
+  if (m?.closed && heardAt && (m.term ?? 0) >= (view.state?.term ?? 0)) {
     leave();
     set({ notice: "Chi ha creato la stanza l'ha chiusa. Capita anche nelle migliori famiglie." });
     return;
   }
-  if (!m?.s || !Array.isArray(m.s.players) || typeof m.v !== "number" || m.v < lastV) return;
+  if (!m?.s || !Array.isArray(m.s.players) || typeof m.v !== "number" || typeof m.s.term !== "number") return;
+  const cur = view.state;
+  if (cur && (cur.term !== m.s.term || cur.host !== m.s.host)) {
+    if (!stronger(m.s, cur)) return; // chi ospitava prima e non sa di essere stato sostituito
+    lastV = 0;
+  }
+  if (m.v < lastV) return;
   heardAt = Date.now();
+  acks = m.last ?? {};
   if (m.v === lastV) {
     if (view.notice) set({ notice: "" });
     return;
   }
   lastV = m.v;
   show(m.s);
+  if (m.s.host === view.me.id) takeOver(); // chi ospitava mi ha lasciato il tavolo
+}
+/** Tra due che credono di ospitare vince chi ha preso il tavolo per ultimo; a parità, l'id minore. */
+const stronger = (a: State, b: State) => a.term > b.term || (a.term === b.term && a.host < b.host);
+function rival(m: any) {
+  if (!engine || !m?.s || typeof m.s.term !== "number" || typeof m.v !== "number") return;
+  if (m.s.host === engine.s.host && m.s.term === engine.s.term) return;
+  if (!stronger(m.s, engine.s)) return pushState();
+  engine = null;
+  outbox = [];
+  lastV = m.v;
+  heardAt = Date.now();
+  acks = m.last ?? {};
+  const me = { ...view.me, host: false };
+  keep("me", me);
+  keep("game", null);
+  set({ me });
+  show(m.s);
+  pushHello();
+}
+function takeOver() {
+  const s = view.state;
+  if (engine || !s) return;
+  engine = Engine.takeOver(s, view.me, memory, seen, acks);
+  // Le mie mosse non ancora arrivate le applico da solo.
+  for (const a of outbox) if (a.q > (acks[view.me.id] ?? 0)) engine.act(view.me.id, a);
+  outbox = [];
+  newest = {};
+  const me = { ...view.me, host: true };
+  keep("me", me);
+  set({ me });
+  sync();
 }
 
 function open() {
-  const host = view.me.host;
   links = SERVERS.map((url: string) =>
-    connect(url, [topic(host ? "acts" : "state"), topic("fx")], receive, () => (host ? pushState() : pushHello())),
+    connect(url, [topic("state"), topic("acts"), topic("fx")], receive, () => {
+      if (!engine) return pushHello();
+      // Al rientro si ascolta prima di parlare: intanto un altro può aver preso il tavolo.
+      if (engine.s.phase === "lobby" && engine.s.players.length === 1) pushState();
+      else setTimeout(pushState, 1500);
+    }),
   );
   joinedAt = Date.now();
   heardAt = 0;
+  upSince = 0;
   let beat = 0;
   timer = setInterval(() => {
     beat++;
@@ -167,16 +273,27 @@ function open() {
     }
     if (beat % 3 === 0) pushHello();
     const t = Date.now();
+    if (!links.some((l) => l.alive())) upSince = 0;
+    else upSince ||= t;
+    // Chi ospita tace, ma i server rispondono: tocca a uno di noi, in ordine di tavolo.
+    const s = view.state;
+    if (s && heardAt && upSince && s.phase !== "lobby") {
+      const rank = s.players.filter((p) => p.on && !p.bot && p.id !== s.host).findIndex((p) => p.id === view.me.id);
+      const patience = s.phase === "end" ? 60000 : 25000;
+      if (rank >= 0 && t - upSince > patience && t - heardAt > patience + rank * 8000) return takeOver();
+    }
     if (!heardAt && t - joinedAt > 12000) {
       set({ notice: "Non trovo la stanza. Controlla il codice, che chi l'ha creata abbia l'app aperta e che abbiate tutti l'ultima versione." });
     } else if (heardAt && t - heardAt > 16000) {
-      set({ notice: `Collegamento perso, ci riprovo da solo. Se dura, ${view.state?.players.find((p) => p.id === view.state?.host)?.name ?? "chi ospita"} deve riaprire l'app.` });
+      set({ notice: upSince ? `${whoIs(s, s?.host)} non risponde. ${s?.phase === "lobby" ? "Deve riaprire l'app." : "Se non torna, la partita passa a un altro telefono."}` : "Sei senza connessione, ci riprovo da solo." });
     }
   }, 2000);
 }
 
 export async function boot() {
-  const [me, prefs] = await Promise.all([load<Me>("me"), load<Prefs>("prefs")]);
+  const [me, prefs, mem] = await Promise.all([load<Me>("me"), load<Prefs>("prefs"), load<Partial<Memory>>("used")]);
+  memory = { ...newMemory(), ...mem };
+  set({ banned: memory.ban.length });
   if (prefs) set({ prefs });
   keep("extra", null); // le versioni vecchie conservavano le carte del gruppo
   // I codici corti delle vecchie versioni non erano cifrati: si riparte da zero.
@@ -190,9 +307,11 @@ async function enter(code: string, host: boolean, resume?: Me) {
   newest = {};
   lastV = 0;
   lastJson = "";
+  acks = {};
+  seen = { a: new Set(), q: new Set(), match: "" };
   if (host) {
-    const [saved, used] = await Promise.all([resume ? load<Saved & { cards?: number }>("game").then((g) => (g?.cards === ANSWERS.length ? g : null)) : null, load<Used>("used")]);
-    engine = new Engine(code, me, used ?? { a: [], q: [] }, saved);
+    const saved = resume ? await load<Saved & { cards?: number }>("game") : null;
+    engine = new Engine(code, me, memory, saved?.cards === ANSWERS.length && saved.s.term ? saved : null);
   }
   set({ me, state: null, notice: "" });
   keep("me", me);
@@ -251,10 +370,18 @@ export function send(a: Action) {
   const q = outbox.at(-1)?.q;
   for (const ms of [900, 2500]) setTimeout(() => view.me.code && outbox.at(-1)?.q === q && pushHello(), ms);
 }
-export function leave() {
-  if (engine) post("state", { closed: true });
+/** Chi ospita esce ma la partita continua sul telefono di un altro. */
+export function passAndLeave() {
+  if (!engine?.handOver()) return leave();
+  v = Math.max(v + 1, Date.now());
+  post("state", { v, s: engine.s, last: engine.last }, true);
+  engine = null;
+  leave(true);
+}
+export function leave(quiet = false) {
+  if (engine) post("state", { closed: true, term: engine.s.term });
   if (engine) wipe();
-  else send({ t: "bye" });
+  else if (!quiet) send({ t: "bye" });
   links.forEach((l) => l.close());
   links = [];
   clearInterval(timer);
@@ -263,6 +390,6 @@ export function leave() {
   keep("game", null);
   const me = { id: "", name: view.me.name, face: view.me.face, code: "", host: false };
   keep("me", me);
-  set({ me, state: null, notice: "" });
+  set({ me, state: null, notice: "", toast: "" });
 }
 export const wake = () => links.forEach((l) => l.wake());

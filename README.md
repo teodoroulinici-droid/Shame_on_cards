@@ -20,7 +20,8 @@ Su iPhone, per installarla davvero serve un account sviluppatore Apple: `npx eas
 ## Dove mettere le mani
 
 - `src/cards.ts`: mazzi e carte. Una riga per carta, `___` è lo spazio da riempire. Tutti devono avere la stessa versione.
-- `src/engine.ts`: regole. Gira sul telefono di chi crea la stanza.
+- `src/engine.ts`: regole. Gira sul telefono di chi ospita; se sparisce per 25 secondi subentra un altro.
+- `src/awards.ts`: premi di fine partita. `src/update.ts`: avviso di nuova versione (chiede a GitHub all'avvio).
 - `src/session.ts`: collegamento tra i telefoni, tramite due server MQTT pubblici e gratuiti.
   Tutto è cifrato (`src/crypto.ts`, XChaCha20-Poly1305) con una chiave ricavata dal codice della stanza.
   I server vedono solo indirizzi IP, orari e dimensioni dei messaggi. Per un server vostro cambiate `SERVERS`.
