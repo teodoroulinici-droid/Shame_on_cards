@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Shame on Cards",
+    "slug": "shame-on-cards",
+    "scheme": "shameoncards",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#08080D",
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.shameoncards.app", "config": { "usesNonExemptEncryption": false } },
+    "android": {
+      "package": "com.shameoncards.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#120D26",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": { "favicon": "./assets/favicon.png" },
+    "plugins": ["expo-font", ["expo-splash-screen", { "image": "./assets/splash.png", "imageWidth": 180, "backgroundColor": "#08080D" }]]
+  }
+}

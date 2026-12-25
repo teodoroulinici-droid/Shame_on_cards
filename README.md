@@ -1,0 +1,24 @@
+# Shame on Cards
+
+App nativa (Expo / React Native) per giocare in 3-10, ognuno sul proprio telefono.
+
+## Ottenere l'APK per Android
+
+**Con GitHub, senza computer:** carica questa cartella in un repository. A ogni modifica su `main`
+parte "Crea APK" (scheda Actions). Quando finisce, scarica `shame-on-cards-apk` da lì.
+L'APK è firmato con la chiave di prova: va bene tra amici, non per il Play Store.
+
+**Con Expo:** `npm install`, poi `npx eas-cli build -p android --profile preview` (account Expo gratuito).
+
+## Provarla subito su Android o iPhone
+
+`npm install`, `npx expo start`, poi inquadra il codice QR con l'app Expo Go.
+Su iPhone, per installarla davvero serve un account sviluppatore Apple: `npx eas-cli build -p ios`.
+
+## Dove mettere le mani
+
+- `src/cards.ts`: mazzi e carte. Una riga per carta, `___` è lo spazio da riempire. Tutti devono avere la stessa versione.
+- `src/engine.ts`: regole. Gira sul telefono di chi crea la stanza.
+- `src/session.ts`: collegamento tra i telefoni, tramite due server MQTT pubblici e gratuiti.
+  I messaggi non sono privati: usate soprannomi. Per un server vostro cambiate `SERVERS`.
+- `src/theme.ts`: colori e caratteri.
