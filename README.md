@@ -1,6 +1,6 @@
 # Shame on Cards
 
-App nativa (Expo / React Native) per giocare in 3-10, ognuno sul proprio telefono.
+App nativa (Expo / React Native) per giocare in 2-10, ognuno sul proprio telefono. Dal PC (e da iPhone) si gioca nel browser, nella stessa partita.
 
 ## Ottenere l'APK per Android
 
@@ -12,6 +12,13 @@ Non va mai messa nel repository: senza quella chiave non si possono più pubblic
 **Con Expo:** `npm install`, poi `npx eas-cli build -p android --profile preview` (account Expo gratuito).
 
 Dopo i test, la compilazione pubblica l'APK in Releases: `releases/latest/download/shame-on-cards.apk` è il link diretto. Gli inviti portano a https://teodoroulinici-droid.github.io/Shame_on_cards/ (cartella `sito`, pubblicata dal ramo `gh-pages`).
+
+## Dal PC (e da iPhone), nel browser
+
+La stessa app, esportata per il browser: https://teodoroulinici-droid.github.io/Shame_on_cards/gioca/
+Ogni modifica su `main` viene provata con Chrome e WebKit sui server veri (`test/browser.mjs`) e poi pubblicata nel ramo `gh-pages`.
+Cose solo del browser: `public/` (pagina e icone), i file `.web.ts` in `src`, `src/keys.ts` (tastiera), `src/screen.ts` (misure dello schermo).
+Sul PC gioca una scheda sola alla volta (`src/tab.web.ts`).
 
 ## Provarla subito su Android o iPhone
 

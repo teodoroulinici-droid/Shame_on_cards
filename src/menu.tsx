@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, Switch, useWindowDimensions, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { askFirst } from "./ask-first";
 import { showCode } from "./crypto";
 import { State } from "./engine";
+import { useScreen, WEB } from "./screen";
 import { leave, passAndLeave, send, setPrefs, useSession } from "./session";
 import { hush, play } from "./sound";
 import { C } from "./theme";
@@ -13,29 +15,31 @@ export function confirmLeave(s: State | null, me: { id: string; host: boolean })
   const pass = () => { hush(); passAndLeave(); };
   const others = company(s, me.id);
   // Nessuno da abbandonare e niente da perdere: si esce e basta.
-  if (process.env.EXPO_OS === "web" || !s || (me.host && !others && s.phase === "lobby" && !s.extra.length)) return go();
+  if (!s || (me.host && !others && s.phase === "lobby" && !s.extra.length)) return go();
   if (me.host && others)
-    return Alert.alert("Vuoi uscire?", "La partita è sul tuo telefono. Puoi lasciarla a un altro oppure chiuderla per tutti.", [
+    return askFirst("Vuoi uscire?", "La partita la tieni tu. Puoi lasciarla a un altro oppure chiuderla per tutti.", [
       { text: "Resta", style: "cancel" },
       { text: "Chiudi per tutti", style: "destructive", onPress: go },
       { text: "Esci, loro continuano", onPress: pass },
     ]);
-  Alert.alert(me.host ? "Chiudere la stanza?" : "Vuoi uscire?", me.host ? "Si perdono la partita e le carte che avete scritto." : "Perderai le tue carte e i tuoi punti.", [
+  askFirst(me.host ? "Chiudere la stanza?" : "Vuoi uscire?", me.host ? "Si perdono la partita e le carte che avete scritto." : "Perderai le tue carte e i tuoi punti.", [
     { text: "Resta", style: "cancel" },
     { text: me.host ? "Chiudi" : "Esci", style: "destructive", onPress: go },
   ]);
 }
 const company = (s: State | null, id: string) => !!s?.players.some((p) => p.on && !p.bot && p.id !== id);
 
-/** Foglio che sale dal basso, con il contenuto che scorre se non ci sta. */
+/** Foglio che sale dal basso; sul monitor una finestra al centro. Se il contenuto non ci sta, scorre. */
 export function Sheet({ children, close }: { children: React.ReactNode; close: () => void }) {
   const inset = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, wide } = useScreen();
   return (
-    <Modal transparent animationType="slide" onRequestClose={close}>
-      <Pressable accessibilityLabel="Chiudi" onPress={close} style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.6)" }} />
-      <View style={{ backgroundColor: C.panel, borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1, borderColor: C.line, maxHeight: height * 0.86 }}>
-        <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: inset.bottom + 20, gap: 14, width: "100%", maxWidth: 560, alignSelf: "center" }}>{children}</ScrollView>
+    <Modal transparent animationType={wide ? "fade" : "slide"} onRequestClose={close}>
+      <View style={wide ? { flex: 1, alignItems: "center", justifyContent: "center" } : { flex: 1, justifyContent: "flex-end" }}>
+        <Pressable accessibilityLabel="Chiudi" onPress={close} style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.6)" }]} />
+        <View style={[{ backgroundColor: C.panel, borderColor: C.line, maxHeight: height * (wide ? 0.92 : 0.86) }, wide ? { width: 520, borderRadius: 26, borderWidth: 1 } : { borderTopLeftRadius: 26, borderTopRightRadius: 26, borderTopWidth: 1 }]}>
+          <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: (wide ? 0 : inset.bottom) + 20, gap: 14, width: "100%", maxWidth: 560, alignSelf: "center" }}>{children}</ScrollView>
+        </View>
       </View>
     </Modal>
   );
@@ -50,10 +54,11 @@ const HELP: [string, string][] = [
   ["Turni speciali", "Arrivano a sorpresa. Doppio o niente vale 2 punti, in Tutti giudici si vota insieme, in Scrivila tu la risposta la inventi."],
   ["Questa fa schifo", "Nella pausa boccia una carta o una frase: non esce più."],
 ];
+const KEYS: [string, string] = ["Con la tastiera", "I numeri scelgono la carta, Invio la gioca o conferma, Esc apre il menu."];
 export const Help = ({ close }: { close: () => void }) => (
   <Sheet close={close}>
     <Title>Come si gioca</Title>
-    {HELP.map(([title, text]) => (
+    {(WEB ? [...HELP, KEYS] : HELP).map(([title, text]) => (
       <View key={title} style={{ gap: 2 }}>
         <T kind="bold" style={{ color: "#C9B4FF" }}>{title}</T>
         <T>{text}</T>
@@ -75,11 +80,8 @@ export function Menu({ s, host, close }: { s: State; host: boolean; close: () =>
   const [out, setOut] = useState(false);
   const [help, setHelp] = useState(false);
   const others = s.players.filter((p) => !p.bot && p.id !== me.id);
-  const kick = (id: string, name: string) => {
-    const go = () => send({ t: "kick", id });
-    if (process.env.EXPO_OS === "web") return go();
-    Alert.alert(`Espellere ${name}?`, "Perde carte e punti, e da quel telefono non rientra in questa stanza.", [{ text: "Annulla", style: "cancel" }, { text: "Espelli", style: "destructive", onPress: go }]);
-  };
+  const kick = (id: string, name: string) =>
+    askFirst(`Espellere ${name}?`, "Perde carte e punti, e da lì non rientra in questa stanza.", [{ text: "Annulla", style: "cancel" }, { text: "Espelli", style: "destructive", onPress: () => send({ t: "kick", id }) }]);
   const canSkip = host && (s.phase === "play" || s.phase === "judge");
   if (help) return <Help close={() => setHelp(false)} />;
   return (
@@ -93,8 +95,8 @@ export function Menu({ s, host, close }: { s: State; host: boolean; close: () =>
           ))}
         </View>
       </View>
-      <Row title="Vibrazione" note="Tocchi, turni e punti" on={prefs.buzz} set={(buzz) => { setPrefs({ buzz }); tap(); }} />
-      <Row title="Voce del giudice" note="Quando giudichi tu, il telefono legge le risposte" on={prefs.voice} set={(voice) => { setPrefs({ voice }); if (!voice) hush(); }} />
+      {WEB ? null : <Row title="Vibrazione" note="Tocchi, turni e punti" on={prefs.buzz} set={(buzz) => { setPrefs({ buzz }); tap(); }} />}
+      <Row title="Voce del giudice" note="Quando giudichi tu, legge le risposte ad alta voce" on={prefs.voice} set={(voice) => { setPrefs({ voice }); if (!voice) hush(); }} />
       <View style={{ flexDirection: "row", gap: 10 }}>
         <Button label="Come si gioca" onPress={() => setHelp(true)} style={{ flex: 1 }} />
         {host && others.length ? <Button label={out ? "Ho cambiato idea" : "Espelli qualcuno"} onPress={() => setOut(!out)} style={{ flex: 1 }} /> : null}

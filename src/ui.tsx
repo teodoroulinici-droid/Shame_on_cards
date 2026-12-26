@@ -4,6 +4,7 @@ import { AccessibilityInfo, Animated, Pressable, StyleProp, StyleSheet, Text, Te
 import { Card } from "./cards";
 import { Holo, Logo } from "./fx";
 import { pieces } from "./grammar";
+import { WEB } from "./screen";
 import { buzz } from "./sound";
 import { C, F } from "./theme";
 
@@ -22,10 +23,10 @@ export function Button({ label, onPress, main, disabled, style, selected }: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityState={{ disabled: !!disabled, selected }}
+      aria-disabled={!!disabled} aria-selected={selected}
       disabled={disabled}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [s.button, main ? s.buttonMain : null, { opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] }, main && !disabled ? s.buttonGlow : null, style]}
+      style={({ pressed, ...mouse }) => [s.button, main ? s.buttonMain : null, { opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] }, main && !disabled ? s.buttonGlow : null, WEB && !disabled && "hovered" in mouse && mouse.hovered ? s.buttonOver : null, style]}
     >
       <LinearGradient colors={main ? ["#6A3DF0", "#A14BEA", "#D457C8"] : ["#2A2A3A", "#1A1A25"]} start={{ x: 0, y: 0 }} end={main ? { x: 1, y: 0.4 } : { x: 0, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: 13 }]} />
       {main ? <LinearGradient colors={["rgba(255,255,255,0.28)", "rgba(255,255,255,0)"]} style={s.gloss} /> : null}
@@ -45,13 +46,13 @@ export const Note = ({ children }: { children: ReactNode }) => (
 );
 
 /** Carta con la frase, dentro la cornice olografica. */
-export function QuestionCard({ children, height = 250, width = 290, small, tight }: { children: ReactNode; height?: number; width?: number; small?: boolean; tight?: boolean }) {
+export function QuestionCard({ children, height = 250, width = 290, font = 21, tight }: { children: ReactNode; height?: number; width?: number; font?: number; tight?: boolean }) {
   return (
     <View style={[s.glow, { width: "100%", maxWidth: width }]}>
       <Holo width={tight ? 6 : 8}>
         <View style={[s.question, { minHeight: height }, tight ? { padding: 14 } : null]}>
           <LinearGradient pointerEvents="none" colors={["#1D1A2B", "#0D0D12"]} style={[StyleSheet.absoluteFill, { borderRadius: 16 }]} />
-          <T kind="bold" style={tight ? { fontSize: 16.5, lineHeight: 22 } : small ? { fontSize: 18, lineHeight: 25 } : { fontSize: 21, lineHeight: 29 }}>{children}</T>
+          <T kind="bold" style={{ fontSize: font, lineHeight: Math.round(font * (tight ? 1.34 : 1.38)) }}>{children}</T>
           {tight ? null : <View><Logo size={26} /></View>}
         </View>
       </Holo>
@@ -85,6 +86,7 @@ export function Enter({ children, style }: { children: ReactNode; style?: StyleP
 
 const s = StyleSheet.create({
   button: { minHeight: 50, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: C.line, backgroundColor: "#20202C", paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center" },
+  buttonOver: { filter: "brightness(1.18)" },
   buttonGlow: { boxShadow: "0 4px 18px rgba(150,80,240,0.45)" },
   gloss: { position: "absolute", left: 0, right: 0, top: 0, height: "50%", borderTopLeftRadius: 13, borderTopRightRadius: 13 },
   buttonMain: { borderColor: "#C5A6FF" },

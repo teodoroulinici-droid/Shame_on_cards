@@ -1,7 +1,7 @@
 // Un telefono = un processo con il vero session.ts, mosso da un bot.
 import {boot,createRoom,joinRoom,backToTable,send,leave,passAndLeave,session,wake,react} from '../src/session';
 import {blanks,QUESTIONS} from '../src/cards';import {answerText} from '../src/engine';
-const O=JSON.parse(process.env.BOT!);if(O.shift){const D=Date.now.bind(Date);Date.now=()=>D()+O.shift}const R=Math.random;const out=(o:any)=>process.send!(o);
+const O=JSON.parse(process.env.BOT!);if(O.slow){const si=setInterval;(globalThis as any).setInterval=(f:any,ms:number,...x:any[])=>si(f,ms>=1000?60000:ms,...x)}if(O.shift){const D=Date.now.bind(Date);Date.now=()=>D()+O.shift}const R=Math.random;const out=(o:any)=>process.send!(o);
 const socks=new Set<any>();const W=globalThis.WebSocket;(globalThis as any).WebSocket=class extends W{constructor(u:any,p:any){super(u,p);socks.add(this);this.addEventListener('close',()=>socks.delete(this))}};
 process.on('uncaughtException',e=>{out({crash:String(e.stack)})});process.on('unhandledRejection',e=>{out({crash:'rej '+e})});
 process.on('message',(m:any)=>{if(m.start){for(const g of O.sets||[])send(g);send({t:'start'})}if(m.back)void backToTable(O.name);if(m.again)send({t:'again',go:true});if(m.pass){passAndLeave();setTimeout(()=>process.exit(0),900)}if(m.leave){leave();setTimeout(()=>process.exit(0),700)}if(m.cut)socks.forEach(s=>s.close());if(m.wake)wake()});

@@ -1,7 +1,8 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, StyleProp, StyleSheet, View, ViewStyle } from "react-native";
 import Svg, { Circle, Defs, G, Path, RadialGradient, Rect, Stop } from "react-native-svg";
+import { WEB } from "./screen";
 import { HOLO } from "./theme";
 
 let still: boolean | null = null;
@@ -13,29 +14,32 @@ export function useStill() {
   }, []);
   return v;
 }
-export function useSpin(ms: number) {
+const turn = (ms: number) => ({ animationDuration: ms + "ms", animationIterationCount: "infinite", animationTimingFunction: "linear", animationKeyframes: { "0%": { transform: [{ rotate: "0deg" }] }, "100%": { transform: [{ rotate: "360deg" }] } } }) as ViewStyle;
+const TURNS = WEB ? StyleSheet.create({ 14000: turn(14000), 26000: turn(26000) }) : null;
+/** Rotazione continua. Nel browser la fa il foglio di stile, così non tiene occupato il processore. */
+function Spin({ ms, style, children }: { ms: 14000 | 26000; style?: StyleProp<ViewStyle>; children: ReactNode }) {
   const a = useRef(new Animated.Value(0)).current;
   const calm = useStill();
   useEffect(() => {
-    if (calm) return;
+    if (calm || TURNS) return;
     a.setValue(0);
     const loop = Animated.loop(Animated.timing(a, { toValue: 1, duration: ms, easing: Easing.linear, useNativeDriver: true }));
     loop.start();
     return () => loop.stop();
   }, [a, calm, ms]);
-  return a.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] });
+  if (TURNS) return <View style={[style, calm ? null : TURNS[ms]]}>{children}</View>;
+  return <Animated.View style={[style, { transform: [{ rotate: a.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }]}>{children}</Animated.View>;
 }
 
 /** Cornice olografica: il riflesso gira piano attorno alla carta. */
 export function Holo({ children, radius = 24, width = 8 }: { children: ReactNode; radius?: number; width?: number }) {
   const [d, setD] = useState(0);
-  const rotate = useSpin(14000);
   return (
     <View onLayout={(e) => setD(Math.ceil(Math.hypot(e.nativeEvent.layout.width, e.nativeEvent.layout.height)))} style={{ borderRadius: radius, borderCurve: "continuous", padding: width, overflow: "hidden", backgroundColor: "#8FB4FF" }}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: "center", justifyContent: "center" }]}>
-        <Animated.View style={{ width: d, height: d, transform: [{ rotate }] }}>
+        <Spin ms={14000} style={{ width: d, height: d }}>
           <LinearGradient colors={HOLO} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flex: 1 }} />
-        </Animated.View>
+        </Spin>
       </View>
       {children}
     </View>
@@ -76,7 +80,6 @@ export const Logo = ({ size = 40, color = "#C5A6FF", tongue = "#FF4D8D" }: { siz
 
 /** Raggi che girano dietro a chi vince. */
 export function Rays({ size, color, children }: { size: number; color: string; children: ReactNode }) {
-  const rotate = useSpin(26000);
   const n = 12;
   const d = Array.from({ length: n }, (_, i) => {
     const p = (k: number) => { const a = ((i + k) * 2 * Math.PI) / n; return `${50 + 50 * Math.cos(a)} ${50 + 50 * Math.sin(a)}`; };
@@ -84,14 +87,14 @@ export function Rays({ size, color, children }: { size: number; color: string; c
   }).join("");
   return (
     <View style={{ width: size, height: size, alignItems: "center", justifyContent: "center" }}>
-      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate }] }]}>
+      <Spin ms={26000} style={StyleSheet.absoluteFill}>
         <Svg width={size} height={size} viewBox="0 0 100 100">
           <Defs>
             <RadialGradient id="r" cx="50%" cy="50%" r="50%"><Stop offset="0.2" stopColor={color} stopOpacity={0.55} /><Stop offset="1" stopColor={color} stopOpacity={0} /></RadialGradient>
           </Defs>
           <Path d={d} fill="url(#r)" />
         </Svg>
-      </Animated.View>
+      </Spin>
       <View style={{ zIndex: 1, alignItems: "center" }}>{children}</View>
     </View>
   );

@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Shame on Cards</title>
-<meta name="description" content="Il gioco di carte da cui non si torna indietro. Per Android.">
+<meta name="description" content="Il gioco di carte da cui non si torna indietro. Dal telefono o dal PC.">
 <meta name="robots" content="noindex">
 <meta name="referrer" content="no-referrer">
 <meta property="og:title" content="Shame on Cards">
-<meta property="og:description" content="Scarica l'app ed entra nella stanza. Lascia la dignità a casa.">
+<meta property="og:description" content="Entra nella stanza, dal telefono o dal PC. Lascia la dignità a casa.">
 <meta property="og:image" content="https://teodoroulinici-droid.github.io/Shame_on_cards/icona.jpg">
 <meta name="theme-color" content="#08080D">
 <link rel="icon" href="icona.jpg">
@@ -26,6 +26,7 @@ a:focus-visible{outline:3px solid #c6f432;outline-offset:3px}
 .go{background:linear-gradient(100deg,#6a3df0,#a14bea,#d457c8);box-shadow:0 6px 30px #a14bea80}
 .in{border:2px solid #c6f432;color:#c6f432!important}
 small{display:block;font-size:15px;color:#a9a9b8}
+small a{display:inline-block;padding:12px;color:#c9b4ff}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -34,21 +35,35 @@ small{display:block;font-size:15px;color:#a9a9b8}
   <img src="icona.jpg" width="230" height="230" alt="">
   <h1>Shame on Cards</h1>
   <p id="t">Lascia la dignità a casa.</p>
-  <a class="b go" href="https://github.com/teodoroulinici-droid/Shame_on_cards/releases/latest/download/shame-on-cards.apk">Download</a>
-  <a class="b in" id="in" hidden>Ho l'app, entro</a>
+  <a class="b go" id="uno" href="https://github.com/teodoroulinici-droid/Shame_on_cards/releases/latest/download/shame-on-cards.apk">Download</a>
+  <a class="b in" id="due" hidden>Ho l'app, entro</a>
   <small id="n">Per Android. Se il telefono chiede conferma per una fonte sconosciuta, consenti.</small>
+  <small id="w"><a id="web" href="gioca/">Gioca dal browser, senza installare</a></small>
 </main>
 <script>
 {
+  const $=(id)=>document.getElementById(id),apk=$('uno').href,ua=navigator.userAgent;
+  const android=/Android/i.test(ua),apple=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
   const show=()=>{
-    const m=location.hash.toUpperCase().match(/[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}/),a=document.getElementById('in');
-    a.hidden=!m;
-    if(!m)return;
-    a.href=/Android/.test(navigator.userAgent)&&/Chrome/.test(navigator.userAgent)?`intent://join/${m[0]}#Intent;scheme=shameoncards;package=com.shameoncards.app;end`:`shameoncards://join/${m[0]}`;
-    document.getElementById('t').textContent='Ti aspettano in una stanza. Scarica l\u2019app, poi torna qui ed entra.';
+    const m=(location.hash.toUpperCase().match(/[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}/)||[])[0],web='gioca/'+(m?'#'+m:'');
+    if(android){
+      $('web').href=web;
+      $('due').hidden=!m;
+      if(!m)return;
+      $('due').href=/Chrome/.test(ua)?`intent://join/${m}#Intent;scheme=shameoncards;package=com.shameoncards.app;end`:`shameoncards://join/${m}`;
+      $('t').textContent='Ti aspettano in una stanza. Scarica l\u2019app, poi torna qui ed entra.';
+      return;
+    }
+    // PC e iPhone: si gioca nel browser, nella stessa partita di chi usa l'app.
+    $('uno').href=web;
+    $('uno').textContent=(m?'Entra':'Gioca')+(apple?' dal browser':' dal PC');
+    $('due').href=apk;$('due').textContent='Scarica per Android';$('due').hidden=apple;
+    $('w').hidden=true;
+    $('t').textContent=m?'Ti aspettano in una stanza. Entri da qui, senza installare niente.':'Lascia la dignità a casa.';
+    $('n').textContent='Stessa partita di chi gioca con l\u2019app, niente da installare.';
+    if(m)$('n').textContent='Funziona nella stessa partita di chi ha l\u2019app sul telefono.';
   };
   addEventListener('hashchange',show);show();
-  if(/iPhone|iPad/.test(navigator.userAgent))document.getElementById('n').textContent='Funziona solo su Android. Su iPhone, per ora, si guarda e basta.';
 }
 </script>
 </body>

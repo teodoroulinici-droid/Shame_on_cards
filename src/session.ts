@@ -72,6 +72,9 @@ let dev = "";
 let memory: Memory = newMemory();
 let acks: Record<string, number> = {}; // ultime mosse già applicate da chi ospita
 let upSince = 0;
+let downSince = 0;
+let beatAt = 0; // ultimo battito
+let pushedAt = 0; // ultimo stato mandato agli altri
 let helloAt = 0;
 let savedAt = 0;
 let shoutAt = 0;
@@ -182,7 +185,7 @@ function remember(s: State) {
 }
 function show(s: State, ms?: number) {
   const old = view.state;
-  if (old && old.host !== s.host && old.match === s.match) toast(s.host === view.me.id ? "Adesso la partita è sul tuo telefono: tieni l'app aperta." : `Adesso la partita è sul telefono di ${whoIs(s, s.host)}.`);
+  if (old && old.host !== s.host && old.match === s.match) toast(s.host === view.me.id ? "Adesso la partita la tieni tu: non chiudere il gioco." : `Adesso la partita la tiene ${whoIs(s, s.host)}.`);
   learn(s);
   const fresh = !old || old.host !== s.host || old.round !== s.round || old.phase !== s.phase;
   // I telefoni con versioni vecchie non mandano il tempo rimasto: allora si parte dal totale.
@@ -199,6 +202,7 @@ const endsFrom = (ms: number, fresh: boolean) => {
 export const stretch = (ms: number) => set({ ends: Date.now() + ms });
 function pushState() {
   if (!engine || looking) return;
+  pushedAt = Date.now();
   post("state", { v, t: Date.now(), ms: engine.remaining(), s: engine.s, last: engine.last, dealt: engine.dealt() }, true);
 }
 function pushHello() {
@@ -240,6 +244,10 @@ function heardFx(m: any) {
   fxSubs.forEach((f) => f(m.i));
 }
 function receive(from: string, box: Uint8Array) {
+  read(from, box);
+  if (links.length && Date.now() - beatAt > 3000) pulse();
+}
+function read(from: string, box: Uint8Array) {
   const kind = from.slice(from.lastIndexOf("/") + 1) as Kind;
   const data = seal && from === topic(kind) ? seal.open(kind, box) : null;
   if (!data) return; // vuoto, alterato o scritto da chi non ha il codice
@@ -377,34 +385,49 @@ function open() {
     }),
   );
   joinedAt = Date.now();
-  heardAt = 0;
-  upSince = 0;
-  let beat = 0;
-  timer = setInterval(() => {
-    beat++;
-    if (engine) {
-      engine.tick();
-      sync();
-      if (beat % 3 === 0) pushState();
-      return;
-    }
-    if (beat % 3 === 0) pushHello();
-    const t = Date.now();
-    if (!links.some((l) => l.alive())) upSince = 0;
-    else upSince ||= t;
-    // Chi ospita tace, ma i server rispondono: tocca a uno di noi, in ordine di tavolo.
-    const s = view.state;
-    if (s && heardAt && upSince && s.phase !== "lobby") {
-      const rank = s.players.filter((p) => p.on && !p.bot && p.id !== s.host).findIndex((p) => p.id === view.me.id);
-      const patience = s.phase === "end" ? 60000 : 25000;
-      if (rank >= 0 && t - upSince > patience && t - heardAt > patience + rank * 8000) return takeOver();
-    }
-    if (!heardAt && t - joinedAt > 12000) {
-      set({ notice: "Non trovo la stanza. Controlla il codice, che chi l'ha creata abbia l'app aperta e che abbiate tutti l'ultima versione." });
-    } else if (heardAt && t - heardAt > 16000) {
-      set({ notice: upSince ? `${whoIs(s, s?.host)} non risponde. ${s?.phase === "lobby" ? "Deve riaprire l'app." : "Se non torna, la partita passa a un altro telefono."}` : "Sei senza connessione, ci riprovo da solo." });
-    }
-  }, 2000);
+  heardAt = upSince = downSince = beatAt = 0;
+  timer = setInterval(pulse, 2000);
+}
+/** Senza nessun server da un pezzo. Nel browser, se la rete c'è, vuol dire che blocca le porte del gioco: capita negli uffici. */
+const offline = () =>
+  process.env.EXPO_OS === "web" && navigator.onLine
+    ? "Questa rete non lascia passare il gioco. Prova con un'altra, per esempio l'hotspot del telefono."
+    : "Sei senza connessione, ci riprovo da solo.";
+/**
+ * Battito del tavolo: assenti, tempo scaduto, saluti. Con l'app o la scheda in secondo piano i timer
+ * quasi si fermano, quindi lo danno anche i messaggi degli altri.
+ */
+function pulse() {
+  const t = Date.now();
+  beatAt = t;
+  if (links.some((l) => l.alive())) {
+    upSince ||= t;
+    downSince = 0;
+  } else {
+    upSince = 0;
+    downSince ||= t;
+  }
+  const cut = downSince > 0 && t - downSince > 9000;
+  if (engine) {
+    engine.tick();
+    if (!sync() && t - pushedAt > 5500) pushState();
+    const notice = cut && !looking ? offline() : "";
+    if (view.notice !== notice) set({ notice });
+    return;
+  }
+  if (t - helloAt > 5500) pushHello();
+  // Chi ospita tace, ma i server rispondono: tocca a uno di noi, in ordine di tavolo.
+  const s = view.state;
+  if (s && heardAt && upSince && s.phase !== "lobby") {
+    const rank = s.players.filter((p) => p.on && !p.bot && p.id !== s.host).findIndex((p) => p.id === view.me.id);
+    const patience = s.phase === "end" ? 60000 : 25000;
+    if (rank >= 0 && t - upSince > patience && t - heardAt > patience + rank * 8000) return takeOver();
+  }
+  if (cut && (!heardAt || t - heardAt > 9000)) set({ notice: offline() });
+  else if (!heardAt && t - joinedAt > 12000)
+    set({ notice: "Non trovo la stanza. Controlla il codice, che chi l'ha creata abbia il gioco aperto e che abbiate tutti l'ultima versione." });
+  else if (heardAt && upSince && t - heardAt > 16000)
+    set({ notice: `${whoIs(s, s?.host)} non risponde. ${s?.phase === "lobby" ? "Deve riaprire il gioco." : "Se non torna, la partita passa a qualcun altro."}` });
 }
 
 export async function boot() {
@@ -421,8 +444,10 @@ export async function boot() {
   // I codici corti delle vecchie versioni non erano cifrati: si riparte da zero.
   // Dopo un paio d'ore non si riprende la partita di ieri: si riparte da casa, con il tavolo a portata di tocco.
   const stale = at !== null && Date.now() - at > 2 * 3600 * 1000;
-  if (me?.code?.length === CODE_LENGTH && !stale) await enter(me.code, me.host, me);
-  else {
+  if (me?.code?.length === CODE_LENGTH && !stale) {
+    set({ invite: "" }); // si riprende la partita lasciata, non un altro invito
+    await enter(me.code, me.host, me);
+  } else {
     if (stale) keep("game", null);
     set({ me: { ...view.me, name: me?.name ?? "", face: me?.face ?? view.me.face } });
     keep("me", view.me);
@@ -579,5 +604,14 @@ export function leave(quiet = false) {
   keep("me", me);
   set({ me, state: null, notice: "", toast: "", acked: 0, ends: 0 });
   prepare();
+}
+/** Un'altra scheda del browser ha preso il posto: qui ci si ferma senza salutare nessuno, la partita continua di là. */
+export function pause() {
+  links.forEach((l) => l.close());
+  links = [];
+  clearInterval(timer);
+  engine = null;
+  seal = null;
+  set({ booted: false, state: null, notice: "", me: { ...view.me, code: "" } });
 }
 export const wake = () => links.forEach((l) => l.wake());

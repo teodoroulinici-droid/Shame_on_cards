@@ -77,4 +77,65 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           V=v$(node -p "require('./app.json').expo.version")
-          gh release view "$V" >/dev/null 2>&1 && gh release upload "$V" shame-on-cards.apk --clobber || gh release create "$V" shame-on-cards.apk --target "$GITHUB_SHA" --title "Shame on Cards $V" --notes "APK per Android. Scarica shame-on-cards.apk e aprilo sul telefono. Se hai una versione fino alla 1.5, disinstallala prima: da questa cambia la firma." --latest
+          # Una versione pubblicata non cambia più sotto al naso di chi l'ha installata: per un APK nuovo si alza il numero.
+          N=$(gh release view "$V" --json assets --jq '.assets | length' 2>/dev/null || echo 0)
+          if [ "$N" -ge 1 ]; then echo "::notice::APK $V già pubblicato, resta com'è"; exit 0; fi
+          gh release view "$V" >/dev/null 2>&1 && gh release upload "$V" shame-on-cards.apk || gh release create "$V" shame-on-cards.apk --target "$GITHUB_SHA" --title "Shame on Cards $V" --notes "APK per Android. Scarica shame-on-cards.apk e aprilo sul telefono. Se hai una versione fino alla 1.5, disinstallala prima: da questa cambia la firma." --latest
+  # Versione per PC e iPhone: gira nel browser, nella stessa partita di chi usa l'app.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: |
+          node -e "const a=require('./app.json');a.expo.experiments={baseUrl:'/Shame_on_cards/gioca'};require('fs').writeFileSync('app.json',JSON.stringify(a))"
+          npx expo export -p web --output-dir pagine/Shame_on_cards/gioca
+          cp sito/* pagine/Shame_on_cards/
+      - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --alias:expo-crypto=./test/random.js --outfile=bot.cjs
+      - run: npm i --no-save playwright@1.66.1 && npx playwright install --with-deps chromium webkit
+      - run: node test/browser.mjs pagine
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: schermate-browser, path: schermate-browser, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with: { name: pagine, path: pagine }
+  pagina:
+    needs: browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: write, pages: write }
+    concurrency: pagina
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: gh-pages, path: online }
+      - uses: actions/download-artifact@v4
+        with: { name: pagine, path: pagine }
+      - working-directory: online
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          JS=gioca/_expo/static/js/web
+          # Il programma della volta prima resta: chi ha in memoria la pagina vecchia non deve trovarla rotta.
+          if [ -f gioca/programma.txt ]; then for f in $(ls $JS); do grep -qx "$f" gioca/programma.txt || rm "$JS/$f"; done; fi
+          cp -r ../pagine/Shame_on_cards/. .
+          ls ../pagine/Shame_on_cards/$JS > gioca/programma.txt
+          touch .nojekyll
+          git add -A -f
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -qm "Pagina da ${GITHUB_SHA::7}"
+            git push
+            gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" >/dev/null 2>&1 || true
+          fi
+          # Online dev'esserci proprio questa, con programma e suoni raggiungibili.
+          URL=https://${GITHUB_REPOSITORY_OWNER}.github.io/Shame_on_cards/
+          N=$(grep -o 'index-[0-9a-f]*\.js' gioca/index.html | head -1)
+          for i in $(seq 80); do
+            if curl -sS "${URL}gioca/?$i" | grep -q "$N"; then
+              curl -sSfI "$URL$JS/$N" >/dev/null && curl -sSfI "$URL$(find gioca/assets -name '*.wav' | head -1)" >/dev/null && curl -sSf "$URL?$i" | grep -q 'gioca/'
+              echo "::notice::Online: ${URL}gioca/ con $N"; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::la pagina online non si è aggiornata"; exit 1

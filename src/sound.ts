@@ -1,10 +1,10 @@
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { Asset } from "expo-asset";
-import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import * as Speech from "expo-speech";
 import { AppState } from "react-native";
 import { session } from "./session";
+import { sfx } from "./sfx";
 
 const FILES = {
   select: require("../assets/sounds/select.wav"),
@@ -23,9 +23,7 @@ export type Sound = keyof typeof FILES;
 /** Volume di ciascuno: più suoni insieme non devono saturare la cassa. */
 const LEVEL: Record<Sound, number> = { select: 0.5, flip: 0.7, deal: 0.65, reveal: 0.75, pop: 0.45, tick: 0.7, point: 0.65, win: 0.8, lose: 0.8, twist: 0.8, final: 0.85 };
 
-// Su Android gli effetti passano dal nostro modulo (modules/sfx). Altrove resta expo-audio, con due lettori a turno.
-type Sfx = { load(name: string, path: string): number; play(name: string, volume: number, rate: number): boolean };
-const sfx = requireOptionalNativeModule<Sfx>("Sfx");
+// Dove non c'è il nostro lettore (vedi sfx.ts) resta expo-audio, con due copie a turno.
 const players: Partial<Record<Sound, AudioPlayer[]>> = {};
 const last: Partial<Record<Sound, number>> = {};
 let talking = false;
@@ -39,7 +37,7 @@ export async function warmUp() {
   for (const k of Object.keys(FILES) as Sound[]) {
     try {
       const [file] = await Asset.loadAsync(FILES[k]);
-      if (file.localUri) sfx.load(k, file.localUri.replace(/^file:\/\//, ""));
+      if (file.localUri) await sfx.load(k, file.localUri.replace(/^file:\/\//, ""));
     } catch {}
   }
 }

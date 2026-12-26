@@ -15,6 +15,7 @@ export function isNewer(a: string, b: string) {
 export function useUpdate() {
   const [found, setFound] = useState<string | null>(null);
   useEffect(() => {
+    if (process.env.EXPO_OS === "web") return; // la pagina è sempre l'ultima
     const stop = new AbortController();
     const t = setTimeout(() => stop.abort(), 8000);
     fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { signal: stop.signal })
