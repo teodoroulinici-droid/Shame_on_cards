@@ -1,4 +1,3 @@
-import { useKeepAwake } from "expo-keep-awake";
 import { LinearGradient } from "expo-linear-gradient";
 import { ComponentRef, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { BackHandler, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
@@ -13,7 +12,7 @@ import { Hand, ordered, Peek } from "./hand";
 import { Keys, useKeys } from "./keys";
 import { Lobby } from "./lobby-screen";
 import { confirmLeave, Menu } from "./menu";
-import { useScreen, WEB } from "./screen";
+import { useAwake, useScreen, WEB } from "./screen";
 import { learned, leave, send, session, stretch, useSession } from "./session";
 import { copies, shareText } from "./share";
 import { buzz, hush, play, say } from "./sound";
@@ -38,7 +37,7 @@ const WAITING = [
 const by = (name: string, from = false) => (from ? (name.startsWith("La ") ? "alla " : "al ") + name.slice(3) : name[0].toLowerCase() + name.slice(1));
 
 export function TableScreen() {
-  useKeepAwake();
+  useAwake();
   const { state: s, me, notice: trouble, toast } = useSession();
   const notice = trouble || toast;
   const inset = useSafeAreaInsets();

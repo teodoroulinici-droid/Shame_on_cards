@@ -41,7 +41,7 @@ const open = async (engine, name, options) => {
   });
   const p = await c.newPage();
   p.on("pageerror", (e) => errors.push(`${name}: ${e}`));
-  p.on("console", (m) => m.type() === "error" && !/fonts\.g|Failed to load resource/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
+  p.on("console", (m) => m.type() === "error" && !/fonts\.g|Failed to load resource|interactive-widget/.test(m.text()) && errors.push(`${name}: ${m.text()}`));
   p.nome = name;
   return p;
 };

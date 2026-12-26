@@ -1,4 +1,6 @@
-import { useWindowDimensions } from "react-native";
+import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { useEffect } from "react";
+import { AppState, useWindowDimensions } from "react-native";
 
 /** Vero nel browser: PC, ma anche iPhone e telefoni senza l'app. */
 export const WEB = process.env.EXPO_OS === "web";
@@ -12,4 +14,17 @@ export function useScreen() {
     low: height < 700, // prima di tutto si devono leggere la frase e le carte
     k: wide ? Math.min(1.45, Math.max(1, Math.min(width / 1250, height / 850))) : 1, // quanto ingrandire le carte
   };
+}
+
+/** Schermo acceso finché si è a tavola. Il browser ci rinuncia ogni volta che si cambia scheda o app: al ritorno si richiede. */
+export function useAwake() {
+  useEffect(() => {
+    const on = () => void activateKeepAwakeAsync("tavolo").catch(() => {});
+    on();
+    const back = AppState.addEventListener("change", (s) => WEB && s === "active" && on());
+    return () => {
+      back.remove();
+      deactivateKeepAwake("tavolo").catch(() => {});
+    };
+  }, []);
 }
