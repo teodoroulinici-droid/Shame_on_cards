@@ -4,7 +4,7 @@ import { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, BackHandler, KeyboardAvoidingView, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "./avatar";
-import { blanks, QUESTIONS } from "./cards";
+import { ask, blanks } from "./cards";
 import { showCode } from "./crypto";
 import { Confetti, Flip, ReactionBar, ReactionLayer, TimeBar } from "./effects";
 import { awards } from "./awards";
@@ -48,6 +48,14 @@ function confirmLeave(host: boolean) {
 function Menu({ s, host, close }: { s: State; host: boolean; close: () => void }) {
   const { prefs } = useSession();
   const inset = useSafeAreaInsets();
+  const [out, setOut] = useState(false);
+  const { me } = useSession();
+  const others = s.players.filter((p) => !p.bot && p.id !== me.id);
+  const kick = (id: string, name: string) => {
+    const go = () => send({ t: "kick", id });
+    if (process.env.EXPO_OS === "web") return go();
+    Alert.alert(`Espellere ${name}?`, "Perde carte e punti, e da quel telefono non rientra in questa stanza.", [{ text: "Annulla", style: "cancel" }, { text: "Espelli", style: "destructive", onPress: go }]);
+  };
   const canSkip = host && (s.phase === "play" || s.phase === "judge");
   const Row = ({ title, note, on, set }: { title: string; note: string; on: boolean; set: (v: boolean) => void }) => (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 54 }}>
@@ -63,6 +71,13 @@ function Menu({ s, host, close }: { s: State; host: boolean; close: () => void }
         <Row title="Suoni" note="Carte, punti, sconfitte" on={prefs.sound} set={(sound) => setPrefs({ sound })} />
         <Row title="Voce del giudice" note="Quando giudichi tu, il telefono legge le risposte" on={prefs.voice} set={(voice) => { setPrefs({ voice }); if (!voice) hush(); }} />
         {canSkip ? <Button label={s.phase === "play" && Object.keys(s.played).length >= 2 ? "Procedi senza chi manca" : "Salta questo turno"} onPress={() => { close(); send({ t: "skip", round: s.round }); }} /> : null}
+        {host && others.length ? <Button label={out ? "Ho cambiato idea" : "Espelli qualcuno"} onPress={() => setOut(!out)} /> : null}
+        {out ? (
+          <View style={{ gap: 8 }}>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>{others.map((p) => <Button key={p.id} label={"Fuori " + p.name} onPress={() => kick(p.id, p.name)} />)}</View>
+            <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>Se è un estraneo che ha avuto il codice, chiudete la stanza e apritene un'altra: chi ha il codice può ancora leggere la partita.</T>
+          </View>
+        ) : null}
         {host && s.players.filter((p) => p.on && !p.bot).length > 1 ? <Button label="Esci, gli altri continuano" onPress={() => { close(); hush(); passAndLeave(); }} /> : null}
         <Button label={host ? "Chiudi la stanza" : "Esci dalla partita"} onPress={() => { close(); confirmLeave(host); }} />
         <Button main label="Torna al gioco" onPress={close} />
@@ -207,7 +222,7 @@ function Table({ s }: { s: State }) {
   const judge = s.judge === me.id;
   const vote = s.special === "all";
   const write = s.special === "write";
-  const q = QUESTIONS[s.question];
+  const q = ask(s.question, s.star);
   const need = blanks(q);
   const long = q.t.length > 80;
   const round = s.round;
@@ -240,7 +255,7 @@ function Table({ s }: { s: State }) {
     const tie = rank.length > 1 && rank[1].score === rank[0].score;
     const top = rank[0];
     const prizes = awards(s);
-    const lines = s.history.map((h) => ({ ...h, line: sentence(QUESTIONS[h.q], text(h.cards)) }));
+    const lines = s.history.map((h) => ({ ...h, line: sentence(ask(h.q, h.star), text(h.cards)) }));
     body = (
       <>
         <Panel style={{ alignItems: "center" }}>

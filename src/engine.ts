@@ -5,8 +5,8 @@ export const HAND = 7;
 export const MAX_PLAYERS = 10;
 export const RESULT_SECONDS = 20;
 const JUDGE_MS = 75000; // senza tocchi del giudice, decide il caso
-/** Di serie si parte cattivi: Senza perdono, Umorismo nero, Demenziale. */
-const DEFAULT_PACKS = [0, 4, 5];
+/** Di serie si parte cattivi: Senza perdono, Umorismo nero, Demenziale, Sul personale. */
+const DEFAULT_PACKS = [0, 4, 5, 6];
 export const MAX_EXTRA = 40;
 export const GHOST = "CASO";
 const EXTRA = 10000; // da qui in su: carte scritte dal gruppo
@@ -15,6 +15,7 @@ const OFFLINE_MS = 22000;
 
 export type Player = {
   id: string;
+  dev: string; // telefono, per non far rientrare chi è stato espulso
   name: string;
   face: number;
   bot?: boolean;
@@ -26,12 +27,14 @@ export type Player = {
   auto: boolean; // carta scelta dal caso a tempo scaduto
 };
 export type Special = "none" | "double" | "all" | "write";
-export type Round = { q: number; cards: number[]; name: string; id: string; judge: string; lost: string[]; bets: string[] };
+export type Round = { q: number; cards: number[]; name: string; id: string; judge: string; lost: string[]; bets: string[]; star: string[] };
 export type State = {
   code: string;
   host: string;
   term: number; // cresce a ogni passaggio di mano: vince il più alto
   match: string;
+  star: string[]; // giocatori nominati nella frase
+  kicked: string[];
   pool: number; // risposte disponibili con i mazzi scelti
   twists: boolean;
   special: Special;
@@ -79,8 +82,9 @@ export type Action =
   | { t: "next"; round: number }
   | { t: "skip"; round: number }
   | { t: "again" }
+  | { t: "kick"; id: string }
   | { t: "bye" };
-export type Hello = { id: string; name: string; face: number; acts: (Action & { q: number })[] };
+export type Hello = { id: string; dev?: string; name: string; face: number; acts: (Action & { q: number })[] };
 /** Memoria del telefono: carte già viste, bocciate e vincenti. Mai le carte scritte dal gruppo. */
 export type Memory = { a: string[]; q: string[]; ban: string[]; wins: Record<string, number>; match: string; n: number };
 export const newMemory = (): Memory => ({ a: [], q: [], ban: [], wins: {}, match: "", n: 0 });
@@ -114,7 +118,7 @@ export class Engine {
 
   constructor(
     code: string,
-    me: { id: string; name: string; face: number },
+    me: { id: string; name: string; face: number; dev?: string },
     public memory: Memory,
     saved?: Saved | null,
     private now: () => number = Date.now,
@@ -127,8 +131,8 @@ export class Engine {
       this.s.players.forEach((p) => (this.seen[p.id] = this.now()));
     } else {
       this.s = {
-        code, host: me.id, term: 1, match: "", pool: 0, twists: true, special: "none", turnOf: "", texts: [], votes: {}, bets: [], gain: 1, tie: false, bad: [], badQ: [], phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
-        players: [this.seat(me.id, me.name, me.face)], round: 0, judge: "", question: 0,
+        code, host: me.id, term: 1, match: "", star: [], kicked: [], pool: 0, twists: true, special: "none", turnOf: "", texts: [], votes: {}, bets: [], gain: 1, tie: false, bad: [], badQ: [], phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
+        players: [this.seat(me.id, me.name, me.face, me.dev)], round: 0, judge: "", question: 0,
         played: {}, order: [], open: [], winner: null, left: 0, dry: false, fate: false, extra: [], history: [],
       };
     }
@@ -174,8 +178,8 @@ export class Engine {
     return { s: this.s, deck: this.deck, last: this.last, deadline: this.deadline };
   }
 
-  private seat(id: string, name: string, face: number): Player {
-    return { id, name, face: Number.isInteger(face) ? Math.abs(face) % 216 : 0, score: 0, hand: [], on: true, swap: true, toss: 0, auto: false };
+  private seat(id: string, name: string, face: number, dev = ""): Player {
+    return { id, dev: String(dev).slice(0, 12), name: name.replace(/[_{}]/g, "").trim() || "Anonimo", face: Number.isInteger(face) ? Math.abs(face) % 216 : 0, score: 0, hand: [], on: true, swap: true, toss: 0, auto: false };
   }
   private find(id: string) {
     return this.s.players.find((p) => p.id === id);
@@ -242,6 +246,7 @@ export class Engine {
     }
     s.question = this.deck.q.shift()!;
     this.mark("q", QUESTIONS[s.question].t);
+    s.star = shuffle(this.here.filter((p) => !p.bot)).slice(0, 2).map((p) => p.name);
     Object.assign(s, { played: {}, order: [], open: [], winner: null, fate: false, tie: false, votes: {}, bets: [], gain: 1, left: this.deck.a.length, phase: "play" });
     s.round++;
     this.deadline = s.seconds ? this.now() + s.seconds * 1000 : 0;
@@ -282,7 +287,7 @@ export class Engine {
     if (w) w.score += s.gain;
     const lost = s.order.filter((id) => id !== s.winner);
     for (const p of s.players) if (lost.includes(p.id) && s.bets.includes(p.id)) p.score = Math.max(0, p.score - 1);
-    s.history.push({ q: s.question, cards: s.played[s.winner], name: w?.name ?? "Qualcuno", id: s.winner, judge: s.judge, lost, bets: s.bets });
+    s.history.push({ q: s.question, cards: s.played[s.winner], name: w?.name ?? "Qualcuno", id: s.winner, judge: s.judge, lost, bets: s.bets, star: s.star });
     this.deadline = this.now() + RESULT_SECONDS * 1000;
     s.phase = "result";
   }
@@ -293,7 +298,7 @@ export class Engine {
     if (able.length && able.every((p) => s.played[p.id])) this.toJudge();
   }
 
-  act(id: string, a: Action) {
+  act(id: string, a: Action): void {
     const s = this.s;
     const p = this.find(id);
     if (!p) return;
@@ -407,6 +412,12 @@ export class Engine {
         this.count();
         s.players.forEach((x) => Object.assign(x, { score: 0, hand: [] }));
         return;
+      case "kick": {
+        const out = boss && a.id !== id ? this.find(a.id) : undefined;
+        if (!out || out.bot) return;
+        s.kicked = [...s.kicked, out.id, ...(out.dev ? [out.dev] : [])].slice(-40);
+        return this.act(out.id, { t: "bye" });
+      }
       case "bye": {
         if (boss) return;
         const mid = judge && (s.phase === "play" || s.phase === "judge");
@@ -422,6 +433,7 @@ export class Engine {
   /** Messaggio arrivato dalla rete: può essere ripetuto o malformato. */
   hear(m: Hello) {
     if (!m || typeof m.id !== "string" || !m.id || m.id.length > 12 || m.id === this.s.host || m.id === GHOST) return;
+    if (this.s.kicked.includes(m.id) || (m.dev && this.s.kicked.includes(m.dev))) return;
     const acts = Array.isArray(m.acts) ? m.acts.filter((a) => a && typeof a.q === "number") : [];
     let p = this.find(m.id);
     if (!p) {
@@ -429,7 +441,7 @@ export class Engine {
       const base = String(m.name || "Anonimo").slice(0, 14);
       let name = base;
       for (let k = 2; this.s.players.some((x) => x.name.toLowerCase() === name.toLowerCase()); k++) name = base.slice(0, 12) + " " + k;
-      p = this.seat(m.id, name, m.face);
+      p = this.seat(m.id, name, m.face, m.dev);
       this.s.players.push(p);
       if (this.s.phase !== "lobby" && this.s.phase !== "end") this.deal(p);
     }

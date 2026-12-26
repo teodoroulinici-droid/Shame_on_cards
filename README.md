@@ -6,7 +6,8 @@ App nativa (Expo / React Native) per giocare in 3-10, ognuno sul proprio telefon
 
 **Con GitHub, senza computer:** carica questa cartella in un repository. A ogni modifica su `main`
 parte "Crea APK" (scheda Actions). Quando finisce, scarica `shame-on-cards-apk` da lì.
-L'APK è firmato con la chiave di prova: va bene tra amici, non per il Play Store.
+L'APK pubblicato è firmato con la chiave privata nel segreto `FIRMA` (Settings > Secrets and variables > Actions).
+Non va mai messa nel repository: senza quella chiave non si possono più pubblicare aggiornamenti.
 
 **Con Expo:** `npm install`, poi `npx eas-cli build -p android --profile preview` (account Expo gratuito).
 

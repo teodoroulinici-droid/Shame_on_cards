@@ -1,4 +1,4 @@
-// Mazzi: per aggiungere una carta basta una nuova riga. ___ è lo spazio da riempire.
+// Mazzi: per aggiungere una carta basta una nuova riga. ___ è lo spazio da riempire, {N} e {M} due giocatori a caso.
 export type Pack = { name: string; note: string; questions: string[]; answers: string[] };
 
 export const PACKS: Pack[] = [
@@ -1264,6 +1264,61 @@ export const PACKS: Pack[] = [
       "Un esame della prostata fatto per scommessa",
       "Il grembiule come unico indumento"
     ]
+  },
+  {
+    "name": "Sul personale",
+    "note": "Frasi con i vostri nomi dentro. Le risposte arrivano dagli altri mazzi",
+    "questions": [
+      "Al funerale di {N} nessuno ha pianto, tranne ___.",
+      "Nel telefono di {N} la polizia ha trovato ___.",
+      "Ecco perché {N} non può più entrare in quella farmacia: ___.",
+      "L'ultima relazione di {N} è finita per colpa di ___.",
+      "{N} a letto? In una parola: ___.",
+      "Il segreto che {N} si porterà nella tomba: ___.",
+      "Sotto il materasso di {N} c'è ___.",
+      "Quando {N} dice \"sto bene\", in realtà significa ___.",
+      "Lo psicologo di {N} ha cambiato mestiere dopo ___.",
+      "Se {N} fosse un profumo, saprebbe di ___.",
+      "La mamma di {N}, al posto suo, avrebbe voluto ___.",
+      "La lapide di {N} dirà soltanto: \"___\".",
+      "Che cosa eccita davvero {N}? ___.",
+      "{N} ha tre paure: il buio, la solitudine e ___.",
+      "Alle tre di notte {N} cerca su internet ___.",
+      "Per una cifra ragionevole {N} farebbe sesso con ___.",
+      "Il testamento di {N} è breve: \"Lascio a tutti voi ___\".",
+      "Dio ha creato {N} mescolando fango e ___.",
+      "Nella vita precedente {N} era ___.",
+      "L'autopsia di {N} ha rivelato tracce di ___.",
+      "I vicini di {N} hanno chiamato i carabinieri per ___.",
+      "Il primo appuntamento con {N} finisce sempre con ___.",
+      "Per il compleanno di {N} facciamo una colletta e compriamo ___.",
+      "Se {N} sparisce, controllate subito ___.",
+      "{N} e {M} hanno una cosa in comune: ___.",
+      "Tra {N} e {M} c'è stato qualcosa: ___.",
+      "{N} ha confessato di aver rubato a {M} proprio ___.",
+      "Se {N} e {M} avessero un figlio, somiglierebbe a ___.",
+      "Il giudice ha affidato {N} a ___.",
+      "Sul curriculum di {N}, alla voce competenze: ___.",
+      "La faccia di {N} al mattino ricorda ___.",
+      "All'inferno c'è già una stanza pronta per {N}, arredata con ___.",
+      "{N} mi deve dei soldi. In cambio accetto anche ___.",
+      "La cronologia di {N} è composta al novanta per cento da ___.",
+      "Il medico di {N} ha guardato gli esami e ha detto: \"___\".",
+      "Il documentario sulla vita di {N} si intitolerà \"___\".",
+      "L'unica cosa che {N} ha portato a termine: ___.",
+      "Ogni volta che {N} entra in una stanza, si sente ___.",
+      "Per sopportare {N} servono pazienza, vino e ___.",
+      "La badante di {N}, un giorno, dovrà occuparsi di ___.",
+      "Il sogno erotico ricorrente di {N}: ___.",
+      "{N} non russa. È ___.",
+      "Se domani arrestano {N}, sarà per ___.",
+      "Il santino di {N} protegge i fedeli da ___.",
+      "Nella bara di {N} metteremo una foto di {M} e ___.",
+      "Il regalo peggiore mai fatto da {N}: ___.",
+      "{M} non lo ammetterà mai, ma di {N} invidia ___.",
+      "Che cosa ha detto {N} al risveglio dall'anestesia? \"___\"."
+    ],
+    "answers": []
   }
 ];
 
@@ -1271,3 +1326,8 @@ export type Card = { t: string; p: number };
 export const ANSWERS: Card[] = PACKS.flatMap((k, p) => k.answers.map((t) => ({ t, p })));
 export const QUESTIONS: Card[] = PACKS.flatMap((k, p) => k.questions.map((t) => ({ t, p })));
 export const blanks = (q: Card) => Math.max(1, q.t.split("___").length - 1);
+/** Frase del turno con i nomi al loro posto. */
+export const ask = (q: number, star: string[]): Card => ({
+  ...QUESTIONS[q],
+  t: QUESTIONS[q].t.replace(/\{N\}/g, star[0] ?? "Qualcuno").replace(/\{M\}/g, star[1] ?? "qualcun altro"),
+});

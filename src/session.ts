@@ -10,7 +10,7 @@ import { connect, Link } from "./mqtt";
  * insieme: se uno non risponde la partita continua sull'altro.
  */
 const SERVERS = (process.env.EXPO_PUBLIC_SERVERS ?? "wss://broker.emqx.io:8084/mqtt,wss://broker.hivemq.com:8884/mqtt").split(",");
-const ROOT = "shame-on-cards-it/v7/";
+const ROOT = "shame-on-cards-it/v8/";
 
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
 export type Prefs = { sound: boolean; voice: boolean };
@@ -59,6 +59,7 @@ let heardAt = 0;
 let joinedAt = 0;
 let v = 0;
 let sentAt = 0;
+let dev = "";
 let memory: Memory = newMemory();
 let acks: Record<string, number> = {}; // ultime mosse già applicate da chi ospita
 let upSince = 0;
@@ -145,7 +146,7 @@ function pushState() {
 function pushHello() {
   const { id, name, face } = view.me;
   sentAt = Math.max(Date.now(), sentAt + 1);
-  post("acts", { id, name, face, acts: outbox, at: sentAt } satisfies Hello & { at: number });
+  post("acts", { id, dev, name, face, acts: outbox, at: sentAt } satisfies Hello & { at: number });
 }
 function sync() {
   if (!engine) return;
@@ -212,6 +213,11 @@ function receive(from: string, box: Uint8Array) {
   acks = m.last ?? {};
   if (m.v === lastV) {
     if (view.notice) set({ notice: "" });
+    return;
+  }
+  if (m.s.kicked?.includes(view.me.id) || m.s.kicked?.includes(dev)) {
+    leave(true);
+    set({ notice: "Ti hanno messo alla porta. Se è un errore, chiedi un invito a una stanza nuova." });
     return;
   }
   lastV = m.v;
@@ -291,7 +297,9 @@ function open() {
 }
 
 export async function boot() {
-  const [me, prefs, mem] = await Promise.all([load<Me>("me"), load<Prefs>("prefs"), load<Partial<Memory>>("used")]);
+  const [me, prefs, mem, phone] = await Promise.all([load<Me>("me"), load<Prefs>("prefs"), load<Partial<Memory>>("used"), load<string>("dev")]);
+  dev = phone ?? letters(12);
+  if (!phone) keep("dev", dev);
   memory = { ...newMemory(), ...mem };
   set({ banned: memory.ban.length });
   if (prefs) set({ prefs });
@@ -311,7 +319,7 @@ async function enter(code: string, host: boolean, resume?: Me) {
   seen = { a: new Set(), q: new Set(), match: "" };
   if (host) {
     const saved = resume ? await load<Saved & { cards?: number }>("game") : null;
-    engine = new Engine(code, me, memory, saved?.cards === ANSWERS.length && saved.s.term ? saved : null);
+    engine = new Engine(code, { ...me, dev }, memory, saved?.cards === ANSWERS.length && saved.s.kicked ? saved : null);
   }
   set({ me, state: null, notice: "" });
   keep("me", me);
