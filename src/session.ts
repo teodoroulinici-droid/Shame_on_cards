@@ -2,8 +2,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 import { ANSWERS, PACKS, QUESTIONS } from "./cards";
 import { Action, Engine, readBits, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
-import { CODE_LENGTH, makeSealSoftly, Seal, secretCode } from "./crypto";
+import { CODE_LENGTH, inviteLink, makeSealSoftly, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
+import { drawQR } from "./qr-code";
 
 /**
  * Server pubblici gratuiti che smistano i messaggi tra i telefoni. Si usano entrambi
@@ -77,7 +78,7 @@ let shoutAt = 0;
 let echo = { t: 0, at: 0 }; // ultima ora letta da chi ospita, e quando
 let rules: Rules | null = null;
 let looking = false; // sto guardando se al solito tavolo c'è già qualcuno: prima di parlare si ascolta
-let ready: { code: string; seal: Seal } | null = null; // stanza già pronta: crearla è istantaneo
+let nextCode = ""; // codice della prossima stanza, già pronto: crearla è istantaneo
 let seen = { a: new Set<number>(), q: new Set<number>(), match: "" };
 let gone = { a: new Set<number>(), q: new Set<number>() };
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -429,13 +430,21 @@ export async function boot() {
   set({ booted: true });
   prepare();
 }
-/** Calcola in anticipo la chiave della prossima stanza, con calma, mentre l'utente guarda la schermata iniziale. */
+const seals = new Map<string, Promise<Seal>>();
+/** La chiave di una stanza si calcola una volta sola. */
+const sealOf = (code: string) => {
+  const s = seals.get(code) ?? makeSealSoftly(code);
+  seals.set(code, s);
+  return s;
+};
+/** Mentre si guarda la schermata iniziale si preparano, con calma, il solito tavolo e la prossima stanza. */
 async function prepare() {
-  if (ready || view.me.code) return;
   await new Promise((ok) => setTimeout(ok, 700));
-  const code = secretCode();
-  const seal = await makeSealSoftly(code);
-  ready ??= { code, seal };
+  if (view.me.code) return;
+  if (view.recent) await sealOf(view.recent.code);
+  nextCode ||= secretCode();
+  await sealOf(nextCode);
+  if (!view.me.code) drawQR(inviteLink(nextCode));
 }
 async function enter(code: string, host: boolean, resume?: Me, fixed?: Rules) {
   const me = resume ?? { id: letters(8), name: view.me.name, face: view.me.face, code, host };
@@ -456,8 +465,7 @@ async function enter(code: string, host: boolean, resume?: Me, fixed?: Rules) {
   set({ me, state: null, notice: "", acked: host ? Number.MAX_SAFE_INTEGER : 0 });
   keep("me", me);
   keep("at", (savedAt = Date.now()));
-  const made = ready?.code === code ? ready.seal : await makeSealSoftly(code);
-  if (ready?.code === code) ready = null;
+  const made = await sealOf(code);
   if (view.me.id !== me.id) return; // nel frattempo è uscito
   seal = made;
   open();
@@ -482,13 +490,15 @@ export function forgetTable() {
 }
 export const createRoom = (name: string) => {
   set({ me: { ...view.me, name } });
-  return enter(ready?.code ?? secretCode(), true);
+  const code = nextCode || secretCode();
+  nextCode = "";
+  return enter(code, true);
 };
 /** Cambia il codice finché non è entrato nessuno. */
 export async function newCode() {
   if (!engine || engine.s.phase !== "lobby" || engine.s.players.filter((p) => !p.bot).length > 1) return;
   const code = secretCode();
-  const made = await makeSealSoftly(code);
+  const made = await sealOf(code);
   if (!engine || humans(engine.s).length > 1) return; // intanto è entrato qualcuno
   wipe();
   links.forEach((l) => l.close());

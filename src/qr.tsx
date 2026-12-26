@@ -1,24 +1,23 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
-import qrcode from "qrcode-generator";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Linking, Modal, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Path, Rect } from "react-native-svg";
 import { findCode } from "./crypto";
+import { drawQR, readyQR } from "./qr-code";
 import { buzz } from "./sound";
 import { C } from "./theme";
 import { Button, Panel, T, Title } from "./ui";
 
 export function QR({ text, size }: { text: string; size: number }) {
-  const { d, n } = useMemo(() => {
-    const q = qrcode(0, "M");
-    q.addData(text);
-    q.make();
-    const n = q.getModuleCount();
-    let d = "";
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x + 3} ${y + 3}h1v1h-1z`;
-    return { d, n: n + 6 };
-  }, [text]);
+  const [art, setArt] = useState(() => readyQR(text));
+  // Prima si mostra la stanza, poi il QR: chi lo inquadra ci mette comunque di più.
+  useEffect(() => {
+    if (art?.text === text) return;
+    const t = setTimeout(() => setArt(drawQR(text)), 80);
+    return () => clearTimeout(t);
+  }, [text, art]);
+  const { d, n } = art?.text === text ? art : { d: "", n: 39 };
   return (
     <View accessible accessibilityRole="image" accessibilityLabel="QR per entrare nella stanza" style={{ borderRadius: 18, overflow: "hidden" }}>
       <Svg width={size} height={size} viewBox={`0 0 ${n} ${n}`}>
