@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 import { ANSWERS, QUESTIONS } from "./cards";
-import { Action, Engine, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
+import { Action, Engine, readBits, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
 import { CODE_LENGTH, makeSeal, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
 
@@ -64,6 +64,7 @@ let memory: Memory = newMemory();
 let acks: Record<string, number> = {}; // ultime mosse già applicate da chi ospita
 let upSince = 0;
 let seen = { a: new Set<number>(), q: new Set<number>(), match: "" };
+let gone = { a: new Set<number>(), q: new Set<number>() };
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let newest: Record<string, number> = {}; // contro chi rimanda messaggi vecchi
 
@@ -97,17 +98,24 @@ function learn(s: State) {
   if (seen.match !== s.match) seen = { a: new Set(), q: new Set(), match: s.match };
   if (s.phase === "lobby") return;
   const cards = [...s.players.flatMap((p) => p.hand), ...Object.values(s.played).flat()];
-  cards.forEach((c) => seen.a.add(c));
-  seen.q.add(s.question);
   let dirty = false;
   const note = (kind: "a" | "q", t: string) => {
     if (memory[kind].at(-1) === t) return;
     memory[kind] = [...memory[kind].filter((x) => x !== t), t];
     dirty = true;
   };
-  if (!engine && s.phase === "result" && s.history.length > memory.n) {
+  // Vale ogni carta passata per una mano qualsiasi, anche se non giocata: la prossima stanza
+  // può crearla un altro telefono, e non deve ridare a te quelle che aveva chi ti sta accanto.
+  for (const c of cards) {
+    if (seen.a.has(c)) continue;
+    seen.a.add(c);
+    if (isStock(c)) note("a", ANSWERS[c].t);
+    dirty = true;
+  }
+  if (!seen.q.has(s.question)) {
+    seen.q.add(s.question);
     note("q", QUESTIONS[s.question].t);
-    Object.values(s.played).flat().filter(isStock).forEach((c) => note("a", ANSWERS[c].t));
+    dirty = true;
   }
   for (const h of s.history.slice(memory.n)) {
     for (const c of h.cards.filter(isStock)) memory.wins[ANSWERS[c].t] = (memory.wins[ANSWERS[c].t] ?? 0) + 1;
@@ -141,7 +149,7 @@ function show(s: State) {
 }
 function pushState() {
   if (!engine) return;
-  post("state", { v, s: engine.s, last: engine.last }, true);
+  post("state", { v, s: engine.s, last: engine.last, dealt: engine.dealt() }, true);
 }
 function pushHello() {
   const { id, name, face } = view.me;
@@ -211,6 +219,7 @@ function receive(from: string, box: Uint8Array) {
   if (m.v < lastV) return;
   heardAt = Date.now();
   acks = m.last ?? {};
+  witness(m);
   if (m.v === lastV) {
     if (view.notice) set({ notice: "" });
     return;
@@ -224,6 +233,11 @@ function receive(from: string, box: Uint8Array) {
   show(m.s);
   if (m.s.host === view.me.id) takeOver(); // chi ospitava mi ha lasciato il tavolo
 }
+/** Elenco esatto delle carte uscite, tenuto da chi ospita. */
+function witness(m: any) {
+  if (seen.match !== m.s.match) seen = { a: new Set(), q: new Set(), match: m.s.match };
+  gone = { a: readBits(m.dealt?.a), q: readBits(m.dealt?.q) };
+}
 /** Tra due che credono di ospitare vince chi ha preso il tavolo per ultimo; a parità, l'id minore. */
 const stronger = (a: State, b: State) => a.term > b.term || (a.term === b.term && a.host < b.host);
 function rival(m: any) {
@@ -235,6 +249,7 @@ function rival(m: any) {
   lastV = m.v;
   heardAt = Date.now();
   acks = m.last ?? {};
+  witness(m);
   const me = { ...view.me, host: false };
   keep("me", me);
   keep("game", null);
@@ -245,7 +260,7 @@ function rival(m: any) {
 function takeOver() {
   const s = view.state;
   if (engine || !s) return;
-  engine = Engine.takeOver(s, view.me, memory, seen, acks);
+  engine = Engine.takeOver(s, { ...view.me, dev }, memory, { a: new Set([...seen.a, ...gone.a]), q: new Set([...seen.q, ...gone.q]) }, acks);
   // Le mie mosse non ancora arrivate le applico da solo.
   for (const a of outbox) if (a.q > (acks[view.me.id] ?? 0)) engine.act(view.me.id, a);
   outbox = [];
@@ -382,7 +397,7 @@ export function send(a: Action) {
 export function passAndLeave() {
   if (!engine?.handOver()) return leave();
   v = Math.max(v + 1, Date.now());
-  post("state", { v, s: engine.s, last: engine.last }, true);
+  post("state", { v, s: engine.s, last: engine.last, dealt: engine.dealt() }, true);
   engine = null;
   leave(true);
 }

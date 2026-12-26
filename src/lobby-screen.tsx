@@ -80,7 +80,7 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
       </Panel>
       <Panel>
         <Title>Le vostre carte ({s.extra.length})</Title>
-        <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>Nomi, figuracce, tormentoni del gruppo. Può aggiungerle chiunque. Valgono solo per questa stanza: quando la chiudi, spariscono.</T>
+        <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>Nomi, figuracce, tormentoni del gruppo. Può aggiungerle chiunque. Ognuna esce una volta sola finché resta la stanza: per la rivincita aggiungetene di nuove. Quando la chiudi, spariscono.</T>
         <View style={{ flexDirection: "row", gap: 10 }}>
           <TextInput testID="extra" accessibilityLabel="Nuova carta" value={text} onChangeText={setText} maxLength={70} placeholder="Es. La cucina di Marco" placeholderTextColor="#8A8A9A" returnKeyType="done" submitBehavior="submit" onSubmitEditing={add} editable={s.extra.length < MAX_EXTRA} style={{ flex: 1, minWidth: 0, minHeight: 50, borderWidth: 1, borderColor: "#55556A", borderRadius: 14, paddingHorizontal: 14, backgroundColor: "#0E0E15", color: C.ink, fontFamily: F.mid, fontSize: 16 }} />
           <Button label="Aggiungi" onPress={add} disabled={text.trim().length < 2} />

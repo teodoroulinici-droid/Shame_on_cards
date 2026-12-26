@@ -10,6 +10,7 @@ import { AppState, Linking, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { HomeScreen } from "./src/home-screen";
 import { findCode } from "./src/crypto";
+import { warmUp } from "./src/sound";
 import { Aurora } from "./src/fx";
 import { boot, setInvite, useSession, wake } from "./src/session";
 import { TableScreen } from "./src/table-screen";
@@ -26,6 +27,7 @@ export default function App() {
       const code = url && findCode(url);
       if (code) setInvite(code);
     };
+    warmUp();
     boot().then(() => Linking.getInitialURL()).then(invited).catch(() => {});
     const link = Linking.addEventListener("url", (e) => invited(e.url));
     const sub = AppState.addEventListener("change", (s) => s === "active" && wake());

@@ -109,14 +109,15 @@ export function TableScreen() {
     const first = !before.current;
     before.current = step;
     if (first) return;
-    if (s.phase === "play") { hush(); play("flip"); buzz("warn"); }
+    if (s.phase === "play") { hush(); play(s.special === "none" ? "deal" : "twist"); buzz("warn"); }
     if (s.phase === "result") {
       const won = s.winner === me.id;
       const ghost = s.players.find((p) => p.id === s.winner)?.bot;
-      play(ghost ? "lose" : "win");
+      const burnt = s.bets.includes(me.id) && !won;
+      play(ghost || burnt ? "lose" : won ? "win" : "point");
       buzz(won ? "good" : "light");
     }
-    if (s.phase === "end") play("win");
+    if (s.phase === "end") play("final");
   }, [step, s, me.id]);
 
   const mine = s?.players.find((p) => p.id === me.id);
@@ -235,7 +236,7 @@ function Table({ s }: { s: State }) {
   const long = q.t.length > 80;
   const round = s.round;
   const sel = picked.filter((c) => mine.hand.includes(c));
-  const choose = (c: number) => setPicked(sel.includes(c) ? sel.filter((x) => x !== c) : need === 1 ? [c] : sel.length < need ? [...sel, c] : sel);
+  const choose = (c: number) => { play("select"); setPicked(sel.includes(c) ? sel.filter((x) => x !== c) : need === 1 ? [c] : sel.length < need ? [...sel, c] : sel); };
   const allOpen = s.open.length === s.order.length;
   const lastOpen = s.open.at(-1);
 
@@ -244,7 +245,7 @@ function Table({ s }: { s: State }) {
   useEffect(() => {
     if (s.phase !== "judge" || s.open.length <= opened.current || lastOpen === undefined) return;
     opened.current = s.open.length;
-    play("flip");
+    play("reveal");
     if (judge) say(sentence(q, text(s.played[s.order[lastOpen]])));
     scroll.current?.scrollTo({ y: Math.max(0, (spots.current[lastOpen] ?? 0) - 60), animated: true });
   });
@@ -334,10 +335,16 @@ function Table({ s }: { s: State }) {
           <T kind="bold" style={{ fontSize: 14, lineHeight: 19, color: bet ? C.text : C.ink }}>{bet ? "Scommesso 1 punto" : "Scommetti 1 punto"}</T>
         </Pressable>
       ) : null;
+      const regret = !write && !busy && !!mine.undo && mine.hand.includes(mine.undo.got);
       const label = write ? "Scrivi la tua risposta" : need > 1 ? "Scegli 2 carte, in ordine" : vote ? "Fai ridere tutti" : `Fai ridere ${name(s.judge)}`;
       const line = (
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: wager ? "space-between" : "center", gap: 10, paddingHorizontal: 16, width: "100%", maxWidth: 620, alignSelf: "center" }}>
-          <T kind="mid" style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, color: C.dim }}>{label}</T>
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: wager || regret ? "space-between" : "center", gap: 10, paddingHorizontal: 16, width: "100%", maxWidth: 620, alignSelf: "center" }}>
+          {regret ? (
+            <Pressable testID="undo" accessibilityRole="button" accessibilityLabel={"Annulla lo scarto di " + answerText(s, mine.undo!.out)} onPress={() => { tap(); play("flip"); setPicked([]); send({ t: "untoss", round }); }} style={[st.bet, { borderColor: C.violet, flexShrink: 1 }]}>
+              <T kind="bold" style={{ fontSize: 14, lineHeight: 19 }}>Annulla scarto</T>
+            </Pressable>
+          ) : null}
+          <T kind="mid" style={{ flexShrink: 1, fontSize: 15, lineHeight: 20, color: C.dim }}>{regret && wager ? "" : label}</T>
           {wager}
         </View>
       );
@@ -357,7 +364,7 @@ function Table({ s }: { s: State }) {
       bar = (
         <>
           <Button main disabled={!ready || busy} label={busy ? "La sto calando…" : ready ? "Gioca" : write ? "Scrivi qualcosa" : need > 1 ? "Scegli 2 carte" : "Scegli una carta"} onPress={() => { play("flip"); setBusy(true); send(write ? { t: "write", text: own, round, bet } : { t: "play", cards: sel, round, bet }); }} style={{ flex: 3, minHeight: 56 }} />
-          {toss && !busy ? <Button label="Scarta" onPress={() => { const card = sel[0]; setPicked([]); play("flip"); send({ t: "toss", card, round }); }} style={{ flex: 2, minHeight: 56 }} /> : !write && mine.swap && canSwap(s) && !busy ? <Button label="Cambia mano" onPress={() => { setPicked([]); play("flip"); send({ t: "swap", round }); }} style={{ flex: 2, minHeight: 56 }} /> : null}
+          {toss && !busy ? <Button label="Scarta" onPress={() => { const card = sel[0]; setPicked([]); play("flip"); send({ t: "toss", card, round }); }} style={{ flex: 2, minHeight: 56 }} /> : !write && mine.swap && canSwap(s) && !busy ? <Button label="Cambia mano" onPress={() => { setPicked([]); play("deal"); send({ t: "swap", round }); }} style={{ flex: 2, minHeight: 56 }} /> : null}
         </>
       );
     }
@@ -373,7 +380,7 @@ function Table({ s }: { s: State }) {
           const can = vote ? !voted && id !== me.id : judge && (!open || allOpen);
           return (
             <View key={id} onLayout={(e) => { spots.current[i] = e.nativeEvent.layout.y; }}>
-              <Pressable testID={open ? "reply" : "covered"} accessibilityRole="button" accessibilityState={{ disabled: !can, selected: best === i }} disabled={!can} onPress={() => { tap(); if (open) { setBest(i); } else send({ t: "open", i }); }}>
+              <Pressable testID={open ? "reply" : "covered"} accessibilityRole="button" accessibilityState={{ disabled: !can, selected: best === i }} disabled={!can} onPress={() => { tap(); if (open) { play("select"); setBest(i); } else send({ t: "open", i }); }}>
                 <Flip
                   open={open}
                   back={<View style={[st.reply, st.covered]}><Logo size={38} color={judge ? "#C5A6FF" : "#6E5FA0"} tongue={judge ? "#FF4D8D" : "#7A3558"} /><T kind="bold">{judge ? "Tocca per scoprire" : "Carta coperta"}</T><View style={{ width: 38 }} /></View>}

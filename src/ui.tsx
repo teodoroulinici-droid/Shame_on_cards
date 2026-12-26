@@ -96,7 +96,7 @@ export function AnswerCard({ text, tag, index, order, onPress, showOrder }: { te
     >
       <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => { tap(); onPress(); }}>
         <LinearGradient colors={on ? FOIL : PAPER} start={{ x: 0, y: 0 }} end={on ? { x: 1, y: 1 } : { x: 0, y: 1 }} style={[s.answer, on ? s.answerOn : null]}>
-          <Text maxFontSizeMultiplier={1.15} style={[s.answerText, /\S{12}/.test(text) || text.length > 58 ? { fontSize: 13.5, lineHeight: 17.5 } : null]}>{text}</Text>
+          <Text maxFontSizeMultiplier={1.15} style={[s.answerText, /\S{15}/.test(text) ? { fontSize: 11.5, lineHeight: 15.5 } : /\S{12}/.test(text) || text.length > 58 ? { fontSize: 13.5, lineHeight: 17.5 } : null]}>{text}</Text>
           <View style={s.tag}>
             <Logo size={20} color={on ? C.violet : "#9A9AAC"} tongue={on ? "#FF4D8D" : "#C4C4D0"} />
             <Text maxFontSizeMultiplier={1} numberOfLines={1} style={{ flex: 1, fontFamily: F.mid, fontSize: 11, color: "#77778A" }}>{tag}</Text>

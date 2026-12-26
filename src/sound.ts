@@ -1,18 +1,32 @@
-import { AudioPlayer, createAudioPlayer } from "expo-audio";
+import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import * as Haptics from "expo-haptics";
 import * as Speech from "expo-speech";
 import { session } from "./session";
 
 const FILES = {
+  select: require("../assets/sounds/select.wav"),
   flip: require("../assets/sounds/flip.wav"),
+  deal: require("../assets/sounds/deal.wav"),
+  reveal: require("../assets/sounds/reveal.wav"),
   pop: require("../assets/sounds/pop.wav"),
   tick: require("../assets/sounds/tick.wav"),
+  point: require("../assets/sounds/point.wav"),
   win: require("../assets/sounds/win.wav"),
   lose: require("../assets/sounds/lose.wav"),
+  twist: require("../assets/sounds/twist.wav"),
+  final: require("../assets/sounds/final.wav"),
 };
-const players: Partial<Record<keyof typeof FILES, AudioPlayer>> = {};
+export type Sound = keyof typeof FILES;
+const players: Partial<Record<Sound, AudioPlayer>> = {};
 
-export function play(name: keyof typeof FILES) {
+/** Carica tutto all'avvio, così il primo suono non arriva in ritardo, e lascia suonare la musica di sottofondo. */
+export function warmUp() {
+  setAudioModeAsync({ interruptionMode: "mixWithOthers", playsInSilentMode: false }).catch(() => {});
+  try {
+    for (const k of Object.keys(FILES) as Sound[]) players[k] ??= createAudioPlayer(FILES[k]);
+  } catch {}
+}
+export function play(name: Sound) {
   if (!session().prefs.sound) return;
   try {
     const p = (players[name] ??= createAudioPlayer(FILES[name]));

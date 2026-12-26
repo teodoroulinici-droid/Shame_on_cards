@@ -23,6 +23,8 @@ export type Player = {
   hand: number[];
   on: boolean;
   swap: boolean; // può ancora cambiare mano
+  undo?: { out: number; got: number; at: number } | null; // scarto ancora annullabile
+  spare?: number | null; // pescata restituita: resta riservata a lui per questo turno
   toss: number; // ultimo turno in cui ha scartato una carta
   auto: boolean; // carta scelta dal caso a tempo scaduto
 };
@@ -61,6 +63,7 @@ export type State = {
   left: number; // risposte ancora nel mazzo
   dry: boolean;
   fate: boolean; // il giudice era assente: ha deciso il caso
+  worn?: string[]; // carte del gruppo già uscite in questa stanza, dalla più vecchia
   extra: string[]; // carte scritte dal gruppo
   history: Round[];
 };
@@ -73,6 +76,7 @@ export type Action =
   | { t: "play"; cards: number[]; round: number; bet?: boolean }
   | { t: "write"; text: string; round: number; bet?: boolean }
   | { t: "toss"; card: number; round: number }
+  | { t: "untoss"; round: number }
   | { t: "vote"; i: number; round: number }
   | { t: "bad"; card: number; on: boolean }
   | { t: "badQ"; on: boolean; round: number }
@@ -88,7 +92,24 @@ export type Hello = { id: string; dev?: string; name: string; face: number; acts
 /** Memoria del telefono: carte già viste, bocciate e vincenti. Mai le carte scritte dal gruppo. */
 export type Memory = { a: string[]; q: string[]; ban: string[]; wins: Record<string, number>; match: string; n: number };
 export const newMemory = (): Memory => ({ a: [], q: [], ban: [], wins: {}, match: "", n: 0 });
-export type Saved = { s: State; deck: { a: number[]; q: number[] }; last: Record<string, number>; deadline: number };
+/** Carte uscite in questa partita, compresse in bit: viaggiano con lo stato, così chi subentra non ne ripete nessuna. */
+export type Dealt = { a: string; q: string };
+const slot = (c: number) => (c >= EXTRA ? ANSWERS.length + c - EXTRA : c);
+export const packBits = (ids: Iterable<number>) => {
+  const out: number[] = [];
+  for (const c of ids) if (c < WRITTEN) out[slot(c) >> 2] = (out[slot(c) >> 2] ?? 0) | (1 << (slot(c) & 3));
+  return Array.from(out, (x) => (x ?? 0).toString(16)).join("");
+};
+export const readBits = (hex: unknown) => {
+  const out = new Set<number>();
+  if (typeof hex !== "string") return out;
+  [...hex.slice(0, 2000)].forEach((h, i) => {
+    const x = parseInt(h, 16);
+    for (let k = 0; k < 4; k++) if (x & (1 << k)) out.add(i * 4 + k < ANSWERS.length ? i * 4 + k : EXTRA + i * 4 + k - ANSWERS.length);
+  });
+  return out;
+};
+export type Saved = { dealt?: Dealt; s: State; deck: { a: number[]; q: number[] }; last: Record<string, number>; deadline: number };
 
 const rnd = (n: number) => Math.floor(Math.random() * n);
 export const shuffle = <T,>(list: T[]) => {
@@ -113,6 +134,8 @@ export class Engine {
   deck: { a: number[]; q: number[] } = { a: [], q: [] };
   last: Record<string, number> = {};
   deadline = 0;
+  dealtA = new Set<number>();
+  dealtQ = new Set<number>();
   private seen: Record<string, number> = {};
   private lastTick = 0;
 
@@ -128,6 +151,8 @@ export class Engine {
       this.deck = saved.deck;
       this.last = saved.last;
       this.deadline = saved.deadline;
+      this.dealtA = readBits(saved.dealt?.a);
+      this.dealtQ = readBits(saved.dealt?.q);
       this.s.players.forEach((p) => (this.seen[p.id] = this.now()));
     } else {
       this.s = {
@@ -140,13 +165,15 @@ export class Engine {
   }
 
   /** Continua una partita ospitata da un altro telefono. Il mazzo si ricompone senza le carte già viste. */
-  static takeOver(s: State, me: { id: string; name: string; face: number }, memory: Memory, seen: { a: Set<number>; q: Set<number> }, last: Record<string, number>, now: () => number = Date.now) {
+  static takeOver(s: State, me: { id: string; name: string; face: number; dev?: string }, memory: Memory, seen: { a: Set<number>; q: Set<number> }, last: Record<string, number>, now: () => number = Date.now) {
     const old = s.host;
     const copy: State = { ...JSON.parse(JSON.stringify(s)), host: me.id, term: s.term + 1 };
     const e = new Engine(s.code, me, memory, { s: copy, deck: { a: [], q: [] }, last: { ...last }, deadline: 0 }, now);
     const gone = new Set([...seen.a, ...copy.players.flatMap((p) => p.hand), ...Object.values(copy.played).flat(), ...copy.history.flatMap((h) => h.cards)]);
     const asked = new Set([...seen.q, copy.question, ...copy.history.map((h) => h.q)]);
     e.deck = { a: e.answers().filter((c) => !gone.has(c)), q: e.build(QUESTIONS, "q").filter((c) => !asked.has(c)) };
+    e.dealtA = gone;
+    e.dealtQ = asked;
     copy.left = e.deck.a.length;
     copy.players.forEach((p) => {
       if (p.id === old && old !== me.id) p.on = false;
@@ -175,7 +202,10 @@ export class Engine {
   }
 
   save(): Saved {
-    return { s: this.s, deck: this.deck, last: this.last, deadline: this.deadline };
+    return { s: this.s, deck: this.deck, last: this.last, deadline: this.deadline, dealt: this.dealt() };
+  }
+  dealt(): Dealt {
+    return { a: packBits(this.dealtA), q: packBits(this.dealtQ) };
   }
 
   private seat(id: string, name: string, face: number, dev = ""): Player {
@@ -194,18 +224,22 @@ export class Engine {
     const banned = new Set(ban);
     const at = new Map(this.memory[kind].map((t, i) => [t, i]));
     const ids = all.map((_, i) => i).filter((i) => this.s.packs.includes(all[i].p) && !banned.has(all[i].t));
-    const won = (i: number) => (kind === "a" ? wins[all[i].t] ?? 0 : 0);
-    // Le carte che hanno vinto più volte ogni tanto rientrano tra le nuove.
-    const hot = new Set(ids.filter((i) => at.has(all[i].t) && won(i) >= 2 && Math.random() < 0.2));
+    // La precedenza alle vincenti vale solo per quelle uscite da un pezzo: mai una carta della partita prima.
+    const won = (i: number) => (kind === "a" && (at.get(all[i].t) ?? Infinity) < at.size - 160 ? wins[all[i].t] ?? 0 : 0);
+    // Le carte che hanno vinto più volte ogni tanto rientrano tra le nuove, ma mai se sono uscite di recente.
+    const hot = new Set(ids.filter((i) => won(i) >= 2 && Math.random() < 0.2));
     const old = ids.filter((i) => at.has(all[i].t) && !hot.has(i));
     old.sort((x, y) => at.get(all[x].t)! - won(x) * 80 - (at.get(all[y].t)! - won(y) * 80));
     return [...shuffle(ids.filter((i) => !at.has(all[i].t) || hot.has(i))), ...old];
   }
   private answers() {
     const pile = this.build(ANSWERS, "a");
-    // Le carte del gruppo finiscono tra le prime, altrimenti non uscirebbero mai.
+    // Le carte del gruppo mai uscite finiscono tra le prime. Quelle già viste aspettano in fondo.
+    const { extra, worn = [] } = this.s;
     const top = pile.splice(0, this.s.players.length * HAND + 20);
-    return [...shuffle([...top, ...this.s.extra.map((_, i) => EXTRA + i)]), ...pile];
+    const mine = extra.map((_, i) => EXTRA + i);
+    const seen = (c: number) => worn.indexOf(extra[c - EXTRA]);
+    return [...shuffle([...top, ...mine.filter((c) => seen(c) < 0)]), ...pile, ...mine.filter((c) => seen(c) >= 0).sort((x, y) => seen(x) - seen(y))];
   }
   private mark(kind: "a" | "q", text: string) {
     this.memory[kind] = [...this.memory[kind].filter((t) => t !== text), text];
@@ -214,7 +248,12 @@ export class Engine {
     while (p.hand.length < HAND && this.deck.a.length) {
       const c = this.deck.a.shift()!;
       p.hand.push(c);
+      this.dealtA.add(c);
       if (c < EXTRA) this.mark("a", ANSWERS[c].t);
+      else {
+        const t = this.s.extra[c - EXTRA];
+        this.s.worn = [...(this.s.worn ?? []).filter((x) => x !== t), t];
+      }
     }
   }
 
@@ -237,6 +276,7 @@ export class Engine {
     }
     s.players.forEach((p) => {
       p.auto = false;
+      p.undo = p.spare = null;
       this.deal(p);
     });
     if (!this.deck.q.length || s.players.some((p) => p.hand.length < 3)) {
@@ -245,6 +285,7 @@ export class Engine {
       return;
     }
     s.question = this.deck.q.shift()!;
+    this.dealtQ.add(s.question);
     this.mark("q", QUESTIONS[s.question].t);
     s.star = shuffle(this.here.filter((p) => !p.bot)).slice(0, 2).map((p) => p.name);
     Object.assign(s, { played: {}, order: [], open: [], winner: null, fate: false, tie: false, votes: {}, bets: [], gain: 1, left: this.deck.a.length, phase: "play" });
@@ -336,9 +377,11 @@ export class Engine {
       case "start":
         if (!boss || s.phase !== "lobby" || this.here.length < 3 || this.here.filter((x) => !x.bot).length < 2 || !enoughCards(s)) return;
         s.players = this.here;
-        s.players.forEach((x) => Object.assign(x, { hand: [], score: 0, swap: true, toss: 0 }));
+        s.players.forEach((x) => Object.assign(x, { hand: [], score: 0, swap: true, toss: 0, undo: null, spare: null }));
         this.deck = { a: this.answers(), q: this.build(QUESTIONS, "q") };
         s.round = 0;
+        this.dealtA.clear();
+        this.dealtQ.clear();
         s.dry = false;
         s.history = [];
         Object.assign(s, { match: Math.random().toString(36).slice(2, 10), texts: [], bad: [], badQ: [], special: "none" });
@@ -364,10 +407,25 @@ export class Engine {
       case "toss":
         if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || a.round !== s.round || !canToss(s, p) || !p.hand.includes(a.card)) return;
         p.toss = s.round;
+        p.undo = { out: a.card, got: -1, at: p.hand.indexOf(a.card) };
         p.hand = p.hand.filter((c) => c !== a.card);
-        this.deal(p);
+        if (p.spare != null) p.hand.push(p.spare);
+        else this.deal(p);
+        p.spare = null;
+        p.undo.got = p.hand[p.hand.length - 1];
         s.left = this.deck.a.length;
         return;
+      case "untoss": {
+        const u = p.undo;
+        if (s.phase !== "play" || s.played[id] || a.round !== s.round || !u || !p.hand.includes(u.got)) return;
+        p.hand = p.hand.filter((c) => c !== u.got);
+        p.hand.splice(u.at, 0, u.out);
+        // Riscartando si ritrova la stessa: annullare non serve a sbirciare, e nessun altro la vede comparire in mano.
+        p.spare = u.got;
+        p.undo = null;
+        p.toss = 0;
+        return;
+      }
       case "vote":
         if (s.phase !== "judge" || s.special !== "all" || a.round !== s.round || !s.order[a.i] || s.order[a.i] === id) return;
         s.votes = { ...s.votes, [id]: a.i };
@@ -383,6 +441,7 @@ export class Engine {
       case "swap":
         if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || !p.swap || a.round !== s.round || !canSwap(s)) return;
         p.swap = false;
+        p.undo = null;
         p.hand = [];
         this.deal(p);
         s.left = this.deck.a.length;

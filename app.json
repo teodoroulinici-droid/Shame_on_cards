@@ -3,7 +3,7 @@
     "name": "Shame on Cards",
     "slug": "shame-on-cards",
     "scheme": "shameoncards",
-    "version": "1.6.0",
+    "version": "1.7.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.shameoncards.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": {
         "backgroundColor": "#181722",
         "foregroundImage": "./assets/android-icon-foreground.png",
