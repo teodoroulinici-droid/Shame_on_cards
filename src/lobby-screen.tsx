@@ -9,11 +9,10 @@ import { QR } from "./qr";
 import { forgive, newCode, send, setFace, useSession } from "./session";
 import { play } from "./sound";
 import { C, F } from "./theme";
-import { DOWNLOAD } from "./update";
 import { Button, Note, Panel, T, tap, Title } from "./ui";
 
 const invitation = (code: string) =>
-  `Si gioca a Shame on Cards. Lascia la dignità a casa.\n\n1. Non hai l'app? Scarica qui (Android):\n${DOWNLOAD}\n\n2. Copia questo messaggio, apri l'app e tocca "Incolla invito".\n\nCodice: ${showCode(code)}`;
+  `Si gioca a Shame on Cards. Lascia la dignità a casa.\n\nScarica l'app ed entra da qui:\n${inviteLink(code)}`;
 
 function Choice({ values, value, name, onPick }: { values: number[]; value: number; name: (n: number) => string; onPick: (n: number) => void }) {
   return (
@@ -56,7 +55,7 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
     <View style={{ gap: 14 }}>
       <Panel style={{ alignItems: "center", gap: 10 }}>
         <T kind="mid" style={{ color: C.dim }}>Fate inquadrare questo QR</T>
-        <QR text={inviteLink(s.code)} size={188} />
+        <QR text={inviteLink(s.code)} size={200} />
         <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")}>
           <Title size={21} style={{ letterSpacing: 1, color: "#C9B4FF" }}>{showCode(s.code)}</Title>
         </View>

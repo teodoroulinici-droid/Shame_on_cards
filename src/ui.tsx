@@ -2,9 +2,10 @@ import { LinearGradient } from "expo-linear-gradient";
 import { ReactNode, useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from "react-native";
 import { Card } from "./cards";
+import { Holo, Logo } from "./fx";
 import { pieces } from "./grammar";
 import { buzz } from "./sound";
-import { C, F, FOIL, HOLO, PAPER } from "./theme";
+import { C, F, FOIL, PAPER } from "./theme";
 
 export const tap = () => buzz();
 
@@ -24,15 +25,21 @@ export function Button({ label, onPress, main, disabled, style, selected }: {
       accessibilityState={{ disabled: !!disabled, selected }}
       disabled={disabled}
       onPress={() => { tap(); onPress(); }}
-      style={({ pressed }) => [s.button, main ? s.buttonMain : null, { opacity: disabled ? 0.45 : pressed ? 0.75 : 1 }, style]}
+      style={({ pressed }) => [s.button, main ? s.buttonMain : null, { opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.96 : 1 }] }, main && !disabled ? s.buttonGlow : null, style]}
     >
-      {main ? <LinearGradient colors={["#6A3DF0", "#A14BEA"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} /> : null}
+      <LinearGradient colors={main ? ["#6A3DF0", "#A14BEA", "#D457C8"] : ["#2A2A3A", "#1A1A25"]} start={{ x: 0, y: 0 }} end={main ? { x: 1, y: 0.4 } : { x: 0, y: 1 }} style={[StyleSheet.absoluteFill, { borderRadius: 13 }]} />
+      {main ? <LinearGradient colors={["rgba(255,255,255,0.28)", "rgba(255,255,255,0)"]} style={s.gloss} /> : null}
       <T kind="bold" style={{ textAlign: "center" }}>{label}</T>
     </Pressable>
   );
 }
 
-export const Panel = ({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) => <View style={[s.panel, style]}>{children}</View>;
+export const Panel = ({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) => (
+  <View style={[s.panel, style]}>
+    <LinearGradient pointerEvents="none" colors={["#1F1D30", "#12121A"]} style={[StyleSheet.absoluteFill, { borderRadius: 19 }]} />
+    {children}
+  </View>
+);
 export const Note = ({ children }: { children: ReactNode }) => (
   <View accessibilityLiveRegion="polite" style={s.note}><T kind="mid">{children}</T></View>
 );
@@ -41,12 +48,16 @@ export const Note = ({ children }: { children: ReactNode }) => (
 export function QuestionCard({ children, foot, height = 250, width = 290, small }: { children: ReactNode; foot?: string; height?: number; width?: number; small?: boolean }) {
   return (
     <View style={[s.glow, { width: "100%", maxWidth: width }]}>
-      <LinearGradient colors={HOLO} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.holo}>
+      <Holo>
         <View style={[s.question, { minHeight: height }]}>
+          <LinearGradient pointerEvents="none" colors={["#1D1A2B", "#0D0D12"]} style={[StyleSheet.absoluteFill, { borderRadius: 16 }]} />
           <T kind="bold" style={small ? { fontSize: 18, lineHeight: 25 } : { fontSize: 21, lineHeight: 29 }}>{children}</T>
-          {foot ? <T kind="mid" style={{ fontSize: 13, color: C.dim }}>{foot}</T> : null}
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <Logo size={26} />
+            {foot ? <T kind="mid" style={{ fontSize: 13, lineHeight: 18, color: C.dim }}>{foot}</T> : null}
+          </View>
         </View>
-      </LinearGradient>
+      </Holo>
     </View>
   );
 }
@@ -60,7 +71,7 @@ export function Filled({ question, cards = [] }: { question: Card; cards?: strin
   ));
 }
 
-export function AnswerCard({ text, index, order, onPress, showOrder }: { text: string; index: number; order: number; onPress: () => void; showOrder: boolean }) {
+export function AnswerCard({ text, tag, index, order, onPress, showOrder }: { text: string; tag: string; index: number; order: number; onPress: () => void; showOrder: boolean }) {
   const on = order >= 0;
   const lift = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -86,6 +97,10 @@ export function AnswerCard({ text, index, order, onPress, showOrder }: { text: s
       <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => { tap(); onPress(); }}>
         <LinearGradient colors={on ? FOIL : PAPER} start={{ x: 0, y: 0 }} end={on ? { x: 1, y: 1 } : { x: 0, y: 1 }} style={[s.answer, on ? s.answerOn : null]}>
           <Text maxFontSizeMultiplier={1.15} style={[s.answerText, /\S{12}/.test(text) || text.length > 58 ? { fontSize: 13.5, lineHeight: 17.5 } : null]}>{text}</Text>
+          <View style={s.tag}>
+            <Logo size={20} color={on ? C.violet : "#9A9AAC"} tongue={on ? "#FF4D8D" : "#C4C4D0"} />
+            <Text maxFontSizeMultiplier={1} numberOfLines={1} style={{ flex: 1, fontFamily: F.mid, fontSize: 11, color: "#77778A" }}>{tag}</Text>
+          </View>
           {on && showOrder ? <View style={s.order}><T kind="bold" style={{ fontSize: 14, lineHeight: 18 }}>{order + 1}</T></View> : null}
         </LinearGradient>
       </Pressable>
@@ -109,16 +124,18 @@ export function Enter({ children, style }: { children: ReactNode; style?: StyleP
 }
 
 const s = StyleSheet.create({
-  button: { minHeight: 50, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: C.line, backgroundColor: "#20202C", paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center", overflow: "hidden" },
+  button: { minHeight: 50, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: C.line, backgroundColor: "#20202C", paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center" },
+  buttonGlow: { boxShadow: "0 4px 18px rgba(150,80,240,0.45)" },
+  gloss: { position: "absolute", left: 0, right: 0, top: 0, height: "50%", borderTopLeftRadius: 13, borderTopRightRadius: 13 },
+  tag: { position: "absolute", left: 12, right: 20, bottom: 10, flexDirection: "row", alignItems: "center", gap: 6 },
   buttonMain: { borderColor: "#C5A6FF" },
   panel: { backgroundColor: C.panel, borderWidth: 1, borderColor: C.line, borderRadius: 20, borderCurve: "continuous", padding: 20, gap: 12 },
   note: { backgroundColor: "#201A35", borderWidth: 1, borderColor: "#5A43A8", borderRadius: 14, borderCurve: "continuous", paddingVertical: 12, paddingHorizontal: 16 },
-  glow: { alignSelf: "center", borderRadius: 24, boxShadow: "0 0 30px rgba(160,123,255,0.45)" },
-  holo: { borderRadius: 24, borderCurve: "continuous", padding: 8 },
+  glow: { alignSelf: "center", borderRadius: 24, boxShadow: "0 0 34px rgba(160,123,255,0.5), 0 14px 40px rgba(0,0,0,0.55)" },
   question: { borderRadius: 17, borderCurve: "continuous", backgroundColor: C.dark, padding: 20, justifyContent: "space-between", gap: 16 },
   fill: { textDecorationLine: "underline", textDecorationColor: C.violet },
   answer: { width: 146, height: 186, borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: "#B9B9C6", padding: 14, paddingRight: 22, boxShadow: "-4px 3px 12px rgba(0,0,0,0.5)" },
   answerOn: { borderWidth: 2, borderColor: C.violet, padding: 13, paddingRight: 21, boxShadow: "0 0 22px rgba(139,92,255,0.85)" },
   answerText: { fontFamily: F.bold, fontSize: 15, lineHeight: 19, color: C.text },
-  order: { position: "absolute", left: 12, bottom: 12, width: 28, height: 28, borderRadius: 14, backgroundColor: C.violet, alignItems: "center", justifyContent: "center" },
+  order: { position: "absolute", right: 20, bottom: 34, width: 28, height: 28, borderRadius: 14, backgroundColor: C.violet, alignItems: "center", justifyContent: "center" },
 });

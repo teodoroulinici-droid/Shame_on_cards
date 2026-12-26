@@ -11,7 +11,7 @@ Non va mai messa nel repository: senza quella chiave non si possono più pubblic
 
 **Con Expo:** `npm install`, poi `npx eas-cli build -p android --profile preview` (account Expo gratuito).
 
-Dopo i test, la compilazione pubblica l'APK in Releases: `releases/latest/download/shame-on-cards.apk` è il link fisso degli inviti.
+Dopo i test, la compilazione pubblica l'APK in Releases: `releases/latest/download/shame-on-cards.apk` è il link diretto. Gli inviti portano a https://teodoroulinici-droid.github.io/Shame_on_cards/ (cartella `sito`, pubblicata dal ramo `gh-pages`).
 
 ## Provarla subito su Android o iPhone
 

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shame on Cards</title>
+<meta name="description" content="Il gioco di carte da cui non si torna indietro. Per Android.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="Shame on Cards">
+<meta property="og:description" content="Scarica l'app ed entra nella stanza. Lascia la dignità a casa.">
+<meta property="og:image" content="https://teodoroulinici-droid.github.io/Shame_on_cards/icona.jpg">
+<meta name="theme-color" content="#08080D">
+<link rel="icon" href="icona.jpg">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@800&family=Rubik:wght@400;600&display=swap">
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:grid;place-items:center;padding:24px 20px;color:#f4f4f8;font:17px/1.5 Rubik,system-ui,sans-serif;text-align:center;
+background:radial-gradient(90% 55% at 50% 0,#6a3df077,#0000),radial-gradient(60% 40% at 100% 90%,#d63fa63d,#0000),#08080d}
+main{width:min(400px,100%)}
+img{width:min(230px,58vw);height:auto;border-radius:24%;box-shadow:0 0 60px #8b5cff80}
+h1{font:800 34px/1.1 Orbitron,sans-serif;margin:26px 0 8px}
+p{margin:0 0 24px;color:#b4b4c4}
+a.b{display:block;padding:19px;border-radius:18px;color:#fff;font-weight:600;font-size:21px;text-decoration:none;margin-bottom:14px}
+a:focus-visible{outline:3px solid #c6f432;outline-offset:3px}
+.go{background:linear-gradient(100deg,#6a3df0,#a14bea,#d457c8);box-shadow:0 6px 30px #a14bea80}
+.in{border:2px solid #c6f432;color:#c6f432!important}
+small{display:block;font-size:15px;color:#a9a9b8}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <img src="icona.jpg" width="230" height="230" alt="">
+  <h1>Shame on Cards</h1>
+  <p id="t">Lascia la dignità a casa.</p>
+  <a class="b go" href="https://github.com/teodoroulinici-droid/Shame_on_cards/releases/latest/download/shame-on-cards.apk">Download</a>
+  <a class="b in" id="in" hidden>Ho l'app, entro</a>
+  <small id="n">Per Android. Se il telefono chiede conferma per una fonte sconosciuta, consenti.</small>
+</main>
+<script>
+{
+  const show=()=>{
+    const m=location.hash.toUpperCase().match(/[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}-[A-HJKMNP-Z2-9]{4}/),a=document.getElementById('in');
+    a.hidden=!m;
+    if(!m)return;
+    a.href=/Android/.test(navigator.userAgent)&&/Chrome/.test(navigator.userAgent)?`intent://join/${m[0]}#Intent;scheme=shameoncards;package=com.shameoncards.app;end`:`shameoncards://join/${m[0]}`;
+    document.getElementById('t').textContent='Ti aspettano in una stanza. Scarica l\u2019app, poi torna qui ed entra.';
+  };
+  addEventListener('hashchange',show);show();
+  if(/iPhone|iPad/.test(navigator.userAgent))document.getElementById('n').textContent='Funziona solo su Android. Su iPhone, per ora, si guarda e basta.';
+}
+</script>
+</body>
+</html>

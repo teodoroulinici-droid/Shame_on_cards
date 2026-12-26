@@ -14,7 +14,7 @@ import { C, F, FOIL } from "./theme";
 import { Button, Note, Panel, QuestionCard, T, tap, Title } from "./ui";
 
 const Fan = ({ side, text }: { side: 1 | -1; text: string }) => (
-  <View style={{ position: "absolute", top: 24, alignSelf: "center", transform: [{ translateX: side * 84 }, { rotate: side * 14 + "deg" }] }}>
+  <View style={{ position: "absolute", top: 38, alignSelf: "center", transform: [{ translateX: side * 84 }, { rotate: side * 14 + "deg" }] }}>
     <LinearGradient colors={FOIL} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ width: 150, height: 190, borderRadius: 18, padding: 14 }}>
       <T kind="bold" style={{ color: C.text, fontSize: 14, lineHeight: 18, width: 74, alignSelf: side > 0 ? "flex-end" : "flex-start", textAlign: side > 0 ? "right" : "left" }}>{text}</T>
     </LinearGradient>
@@ -68,12 +68,12 @@ export function HomeScreen() {
   return (
     <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, paddingTop: inset.top + 8, paddingBottom: inset.bottom + 24, gap: 14, width: "100%", maxWidth: 520, alignSelf: "center" }}>
-        <View style={{ height: 244, justifyContent: "center" }}>
+        <View style={{ height: 268, justifyContent: "center" }}>
           <Fan side={-1} text="Una bara in saldo" />
           <Fan side={1} text="Il parroco con la playlist trap" />
           <QuestionCard width={182} height={188}>
             <Title size={22}>Shame on Cards</Title>
-            {"\n\n"}La serata la rovina <T kind="bold" style={{ color: C.violet }}>_____</T>.
+            {"\n"}La serata la rovina <T kind="bold" style={{ color: C.violet }}>_____</T>.
           </QuestionCard>
         </View>
         {update ? (

@@ -4,9 +4,10 @@ import { ComponentRef, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, BackHandler, KeyboardAvoidingView, Modal, Pressable, ScrollView, Share, StyleSheet, Switch, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "./avatar";
-import { ask, blanks } from "./cards";
+import { ANSWERS, ask, blanks, PACKS } from "./cards";
 import { showCode } from "./crypto";
 import { Confetti, Flip, ReactionBar, ReactionLayer, TimeBar } from "./effects";
+import { Crown, Logo, Pop, Rays, Splash } from "./fx";
 import { awards } from "./awards";
 import { answerText, canSwap, canToss, enoughCards, isStock, RESULT_SECONDS, Special, State } from "./engine";
 import { Lobby } from "./lobby-screen";
@@ -136,6 +137,13 @@ export function TableScreen() {
       {notice ? <View accessibilityLiveRegion="polite" style={{ backgroundColor: "#3B2A86", padding: 10 }}><T style={{ textAlign: "center", fontSize: 14, lineHeight: 19 }}>{notice}</T></View> : null}
       <Top s={s} meId={me.id} openMenu={() => setMenu(true)} />
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}><Table key={step} s={s} /></KeyboardAvoidingView>
+      {s.phase === "play" && s.special !== "none" ? (
+        <Splash key={"x" + s.round}>
+          <Logo size={110} color={C.lime} />
+          <Title size={38} style={{ color: C.lime, textAlign: "center" }}>{TWIST[s.special][0]}</Title>
+          <T kind="mid" style={{ textAlign: "center", fontSize: 18, lineHeight: 25 }}>{TWIST[s.special][1]}</T>
+        </Splash>
+      ) : null}
       {s.phase === "result" ? <ReactionLayer /> : null}
       {s.phase === "end" || (s.phase === "result" && s.winner === me.id) ? <Confetti key={step} /> : null}
       {menu ? <Menu s={s} host={me.host} close={() => setMenu(false)} /> : null}
@@ -167,9 +175,9 @@ function Top({ s, meId, openMenu }: { s: State; meId: string; openMenu: () => vo
               <View key={p.id} testID="player" accessible accessibilityLabel={`${p.name}, ${p.score} punti${judge ? ", giudice" : done ? ", ha giocato" : ""}`} style={{ width: 58, alignItems: "center", opacity: !p.on ? 0.35 : busy && !judge && !done ? 0.6 : 1 }}>
                 <View>
                   <Avatar face={p.face} bot={p.bot} size={42} />
-                  <View style={{ position: "absolute", right: -7, top: -3, minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 5, backgroundColor: judge ? C.lime : done ? C.violet : "#3A3A4A", alignItems: "center", justifyContent: "center" }}>
+                  <View style={{ position: "absolute", right: -7, top: -3 }}><Pop value={p.score}><View style={{ minWidth: 21, height: 21, borderRadius: 11, paddingHorizontal: 5, backgroundColor: judge ? C.lime : done ? C.violet : "#3A3A4A", alignItems: "center", justifyContent: "center" }}>
                     <T kind="bold" style={{ fontSize: 13, lineHeight: 17, color: judge ? C.text : C.ink }}>{p.score}</T>
-                  </View>
+                  </View></Pop></View>
                 </View>
                 <T style={{ fontSize: 13, lineHeight: 17, textAlign: "center", color: judge ? C.lime : p.id === meId ? C.ink : C.dim }}>{judge ? "Giudice" : p.id === meId ? "Tu" : p.name.length > 8 ? p.name.slice(0, 7) + "…" : p.name}</T>
               </View>
@@ -259,7 +267,7 @@ function Table({ s }: { s: State }) {
     body = (
       <>
         <Panel style={{ alignItems: "center" }}>
-          <Avatar face={top.face} bot={top.bot} size={92} />
+          <Rays size={210} color={top.bot ? "#A9A9B8" : "#FFD27A"}>{top.bot ? null : <View style={{ marginBottom: -10, zIndex: 1 }}><Crown size={50} /></View>}<Avatar face={top.face} bot={top.bot} size={92} /></Rays>
           <Title size={25} style={{ textAlign: "center" }}>{tie ? "Pareggio in cima" : top.bot ? "Ha vinto il Caso. Vergognatevi." : top.name + " ha il gusto peggiore"}</Title>
           {s.dry ? <T style={{ textAlign: "center" }}>Le carte sono finite, quindi si chiude qui: niente ripetizioni.</T> : null}
           <View style={{ alignSelf: "stretch", gap: 10, marginTop: 6 }}>
@@ -342,7 +350,7 @@ function Table({ s }: { s: State }) {
         <View>
           {line}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingLeft: 20, paddingRight: 34, paddingTop: 20, paddingBottom: 16, flexGrow: 1, justifyContent: "center" }}>
-            {mine.hand.map((c, i) => <AnswerCard key={c} text={answerText(s, c)} index={i} order={sel.indexOf(c)} showOrder={need > 1} onPress={() => choose(c)} />)}
+            {mine.hand.map((c, i) => <AnswerCard key={c} text={answerText(s, c)} tag={isStock(c) ? PACKS[ANSWERS[c].p].name : "Roba vostra"} index={i} order={sel.indexOf(c)} showOrder={need > 1} onPress={() => choose(c)} />)}
           </ScrollView>
         </View>
       );
@@ -368,7 +376,7 @@ function Table({ s }: { s: State }) {
               <Pressable testID={open ? "reply" : "covered"} accessibilityRole="button" accessibilityState={{ disabled: !can, selected: best === i }} disabled={!can} onPress={() => { tap(); if (open) { setBest(i); } else send({ t: "open", i }); }}>
                 <Flip
                   open={open}
-                  back={<View style={[st.reply, st.covered]}><T kind="bold" style={{ textAlign: "center" }}>{judge ? "Tocca per scoprire" : "Carta coperta"}</T></View>}
+                  back={<View style={[st.reply, st.covered]}><Logo size={38} color={judge ? "#C5A6FF" : "#6E5FA0"} tongue={judge ? "#FF4D8D" : "#7A3558"} /><T kind="bold">{judge ? "Tocca per scoprire" : "Carta coperta"}</T><View style={{ width: 38 }} /></View>}
                   front={
                     <LinearGradient colors={best === i ? FOIL : ["#F4F4F8", "#F4F4F8"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[st.reply, best === i ? st.best : null]}>
                       <T kind="mid" style={st.replyText}><Filled question={q} cards={text(s.played[id])} /></T>
@@ -398,7 +406,7 @@ function Table({ s }: { s: State }) {
       <>
         <QuestionCard width={460} height={140}><Filled question={q} cards={text(s.played[s.winner ?? ""])} /></QuestionCard>
         <View style={{ alignItems: "center", gap: 8 }}>
-          {w ? <Avatar face={w.face} bot={w.bot} size={64} /> : null}
+          {w ? <Rays size={150} color={w.bot ? "#A9A9B8" : "#FFD27A"}>{w.bot ? null : <View style={{ marginBottom: -7, zIndex: 1 }}><Crown /></View>}<Avatar face={w.face} bot={w.bot} size={64} /></Rays> : null}
           <Title size={22} style={{ textAlign: "center" }}>{s.winner === me.id ? (s.gain === 1 ? "Punto tuo. Vergognati." : `${s.gain} punti tuoi. Vergognati.`) : w?.bot ? "Battuti dal Caso. Complimenti." : name(s.winner) + ` si prende ${points}`}</Title>
           {s.bets.includes(s.winner ?? "") ? <T style={{ textAlign: "center", color: C.lime }}>Scommessa vinta.</T> : null}
           {broke.length ? <T style={{ textAlign: "center", color: C.pink }}>{broke.map(name).join(", ")}: scommessa persa, un punto in meno.</T> : null}
@@ -440,7 +448,7 @@ const st = StyleSheet.create({
   flag: { minHeight: 38, justifyContent: "center", borderRadius: 99, borderWidth: 1, borderColor: C.line, paddingHorizontal: 14 },
   reply: { backgroundColor: "#F4F4F8", borderRadius: 16, borderCurve: "continuous", borderWidth: 2, borderColor: "transparent", padding: 16, gap: 4 },
   replyText: { color: C.text, fontSize: 18, lineHeight: 25 },
-  covered: { backgroundColor: "#1D1D29", borderColor: "#4A3C7A", minHeight: 72, justifyContent: "center" },
+  covered: { backgroundColor: "#1D1D29", borderColor: "#4A3C7A", minHeight: 84, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   best: { borderColor: C.violet, boxShadow: "0 0 22px rgba(139,92,255,0.7)" },
   bar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingTop: 12, backgroundColor: "#0D0D14", borderTopWidth: 1, borderColor: C.line },
 });

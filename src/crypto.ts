@@ -23,7 +23,8 @@ export function secretCode() {
 }
 export const cleanCode = (t: string) => [...t.toUpperCase()].filter((c) => ALPHABET.includes(c)).join("").slice(0, CODE_LENGTH);
 export const showCode = (c: string) => c.match(/.{1,4}/g)?.join("-") ?? "";
-export const inviteLink = (c: string) => "shameoncards://join/" + showCode(c);
+/** Pagina con il tasto per scaricare. Il codice sta dopo il #: il browser non lo manda mai al sito. */
+export const inviteLink = (c: string) => "https://teodoroulinici-droid.github.io/Shame_on_cards/#" + showCode(c);
 /** Trova il codice dentro un QR, un link o un messaggio intero. */
 export function findCode(text: string): string | null {
   const group = `[${ALPHABET}]{4}`;
