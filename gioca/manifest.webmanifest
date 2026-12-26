@@ -1,0 +1,15 @@
+{
+  "name": "Shame on Cards",
+  "short_name": "Shame on Cards",
+  "description": "Il gioco di carte da cui non si torna indietro.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#08080D",
+  "theme_color": "#08080D",
+  "icons": [
+    { "src": "icona-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icona-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
