@@ -9,6 +9,7 @@ import { QR } from "./qr";
 import { forgive, newCode, send, setFace, useSession } from "./session";
 import { play } from "./sound";
 import { C, F } from "./theme";
+import { Help } from "./menu";
 import { Button, Note, Panel, T, tap, Title } from "./ui";
 
 const invitation = (code: string) =>
@@ -34,13 +35,16 @@ function Toggle({ title, note, on, locked, onChange }: { title: string; note: st
 }
 
 export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: string; face: number }) {
-  const { banned } = useSession();
+  const { banned, recent } = useSession();
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [help, setHelp] = useState(false);
   const owner = s.players.find((p) => p.id === s.host)?.name;
   const alone = s.players.filter((p) => !p.bot).length === 1;
-  const ghost = s.players.some((p) => p.bot);
+  // Chi apre una stanza nuova vede prima il QR; se ci si conosce già, prima chi è arrivato. Si decide all'ingresso, così niente si sposta mentre qualcuno inquadra.
+  const [crew] = useState(() => !host || !alone || recent?.code === s.code);
+  const ghosts = s.players.filter((p) => p.bot).length;
   const toggle = (i: number, on: boolean) => {
     const packs = on ? [...s.packs, i].sort() : s.packs.filter((p) => p !== i);
     if (packs.length) send({ t: "set", packs });
@@ -51,33 +55,41 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
     play("pop");
     setText("");
   };
+  const invite = (
+    <Panel style={{ alignItems: "center", gap: 10 }}>
+      <T kind="mid" style={{ color: C.dim }}>Fate inquadrare questo QR</T>
+      <QR text={inviteLink(s.code)} size={200} />
+      <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")}>
+        <Title size={21} style={{ letterSpacing: 1, color: "#C9B4FF" }}>{showCode(s.code)}</Title>
+      </View>
+      <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>Il codice è anche la chiave che cifra la partita: datelo solo a chi gioca.</T>
+      <Button main label="Manda l'invito" onPress={() => void Share.share({ message: invitation(s.code) }).catch(() => {})} style={{ alignSelf: "stretch" }} />
+      <View style={{ flexDirection: "row", gap: 10, alignSelf: "stretch" }}>
+        <Button label={copied ? "Copiato" : "Copia invito"} onPress={() => { Clipboard.setStringAsync(invitation(s.code)).then(() => setCopied(true)).catch(() => {}); }} style={{ flex: 1 }} />
+        {host && alone ? <Button label="Altro codice" onPress={() => { play("flip"); setCopied(false); newCode(); }} style={{ flex: 1 }} /> : null}
+      </View>
+    </Panel>
+  );
+  const table = (
+    <Panel>
+      <Title>A tavola: {s.players.length} su {MAX_PLAYERS}</Title>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 12, columnGap: 8 }}>
+        {s.players.map((p) => (
+          <Pressable key={p.id} testID="player" disabled={p.id !== meId} accessibilityLabel={p.id === meId ? p.name + ", tocca per cambiare faccia" : p.name} onPress={() => { tap(); play("pop"); setFace((face + 1 + Math.floor(Math.random() * 214)) % 216); }} style={{ width: 66, alignItems: "center", gap: 4, opacity: p.on ? 1 : 0.4 }}>
+            <Avatar face={p.face} bot={p.bot} size={54} />
+            <T style={{ fontSize: 13, lineHeight: 17, textAlign: "center", color: p.id === meId ? C.lime : C.ink }}>{p.name}</T>
+          </Pressable>
+        ))}
+      </View>
+      {host ? null : <Note>Aspettiamo che {owner} faccia partire la partita.</Note>}
+      <Button label="Come si gioca" onPress={() => setHelp(true)} />
+      {help ? <Help close={() => setHelp(false)} /> : null}
+    </Panel>
+  );
   return (
     <View style={{ gap: 14 }}>
-      <Panel style={{ alignItems: "center", gap: 10 }}>
-        <T kind="mid" style={{ color: C.dim }}>Fate inquadrare questo QR</T>
-        <QR text={inviteLink(s.code)} size={200} />
-        <View testID="room-code" accessible accessibilityLabel={"Codice " + s.code.split("").join(" ")}>
-          <Title size={21} style={{ letterSpacing: 1, color: "#C9B4FF" }}>{showCode(s.code)}</Title>
-        </View>
-        <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>Il codice è anche la chiave che cifra la partita: datelo solo a chi gioca.</T>
-        <Button main label="Manda l'invito" onPress={() => void Share.share({ message: invitation(s.code) }).catch(() => {})} style={{ alignSelf: "stretch" }} />
-        <View style={{ flexDirection: "row", gap: 10, alignSelf: "stretch" }}>
-          <Button label={copied ? "Copiato" : "Copia invito"} onPress={() => { Clipboard.setStringAsync(invitation(s.code)).then(() => setCopied(true)).catch(() => {}); }} style={{ flex: 1 }} />
-          {host && alone ? <Button label="Altro codice" onPress={() => { play("flip"); setCopied(false); newCode(); }} style={{ flex: 1 }} /> : null}
-        </View>
-      </Panel>
-      <Panel>
-        <Title>A tavola: {s.players.length} su {MAX_PLAYERS}</Title>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", rowGap: 12, columnGap: 8 }}>
-          {s.players.map((p) => (
-            <Pressable key={p.id} testID="player" disabled={p.id !== meId} accessibilityLabel={p.id === meId ? p.name + ", tocca per cambiare faccia" : p.name} onPress={() => { tap(); play("pop"); setFace((face + 1 + Math.floor(Math.random() * 214)) % 216); }} style={{ width: 66, alignItems: "center", gap: 4, opacity: p.on ? 1 : 0.4 }}>
-              <Avatar face={p.face} bot={p.bot} size={54} />
-              <T style={{ fontSize: 13, lineHeight: 17, textAlign: "center", color: p.id === meId ? C.lime : C.ink }}>{p.name}</T>
-            </Pressable>
-          ))}
-        </View>
-        {host ? null : <Note>Aspettiamo che {owner} faccia partire la partita.</Note>}
-      </Panel>
+      {crew ? table : invite}
+      {crew ? invite : table}
       <Panel>
         <Title>Le vostre carte ({s.extra.length})</Title>
         <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>Nomi, figuracce, tormentoni del gruppo. Può aggiungerle chiunque. Ognuna esce una volta sola finché resta la stanza: per la rivincita aggiungetene di nuove. Quando la chiudi, spariscono.</T>
@@ -112,7 +124,11 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
           </>
         ) : null}
         <Toggle title="Turni speciali" note="Ogni tanto cambia una regola: il punto vale doppio, giudicate tutti insieme, o la risposta la inventate voi." on={s.twists} locked={!host} onChange={(on) => send({ t: "set", twists: on })} />
-        <Toggle title="Gioca anche il Caso" note="Un giocatore finto che butta giù carte a occhi chiusi. Se vince, fatevi due domande. Si può giocare anche in due." on={ghost} locked={!host} onChange={(on) => send({ t: "set", ghost: on })} />
+        <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 10, gap: 8 }}>
+          <T kind="bold">Giocatori finti{host ? "" : ": " + (ghosts || "nessuno")}</T>
+          <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>Il Caso, la Sfiga e il Karma buttano giù carte a occhi chiusi. Se vincono, fatevi due domande. In due servono: con più risposte in tavola non si capisce subito di chi è.</T>
+          {host ? <Choice values={[0, 1, 2, 3]} value={ghosts} name={(n) => (n ? String(n) : "Zero")} onPick={(ghost) => send({ t: "set", ghost })} /> : null}
+        </View>
         {host && banned ? (
           <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 12, gap: 8 }}>
             <T style={{ color: C.dim, fontSize: 14, lineHeight: 20 }}>{banned === 1 ? "Una carta bocciata, non esce più." : `${banned} carte bocciate, non escono più.`} Vale su questo telefono.</T>

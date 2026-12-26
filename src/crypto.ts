@@ -1,5 +1,5 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
-import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
+import { pbkdf2, pbkdf2Async } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { getRandomBytes } from "expo-crypto";
 
@@ -36,8 +36,13 @@ export function findCode(text: string): string | null {
 
 export type Seal = { channel: string; lock: (kind: string, text: string) => Uint8Array; open: (kind: string, data: Uint8Array) => string | null };
 
-export function makeSeal(code: string): Seal {
-  const raw = pbkdf2(sha256, utf8(code), utf8("shame-on-cards/stanza/v1"), { c: 2000, dkLen: 48 });
+const SALT = utf8("shame-on-cards/stanza/v1");
+const COST = { c: 2000, dkLen: 48 };
+export const makeSeal = (code: string) => seal(pbkdf2(sha256, utf8(code), SALT, COST));
+/** Come makeSeal, ma a piccoli passi: l'interfaccia non si blocca mentre calcola la chiave. */
+export const makeSealSoftly = async (code: string) => seal(await pbkdf2Async(sha256, utf8(code), SALT, { ...COST, asyncTick: 8 }));
+
+function seal(raw: Uint8Array): Seal {
   const key = raw.slice(0, 32);
   const channel = [...raw.slice(32)].map((b) => b.toString(16).padStart(2, "0")).join("");
   return {

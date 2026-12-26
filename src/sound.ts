@@ -3,6 +3,7 @@ import { Asset } from "expo-asset";
 import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import * as Speech from "expo-speech";
+import { AppState } from "react-native";
 import { session } from "./session";
 
 const FILES = {
@@ -42,12 +43,16 @@ export async function warmUp() {
     } catch {}
   }
 }
+/** Con l'app in secondo piano la partita va avanti, ma in silenzio: niente rumori mentre si scrive altrove. */
+const away = () => AppState.currentState === "background";
 export function play(name: Sound) {
-  if (!session().prefs.sound) return;
+  if (away()) return;
+  const { volume: master } = session().prefs;
+  if (!master) return;
   const now = Date.now();
   if (now - (last[name] ?? 0) < 60) return; // due eventi nello stesso istante fanno un suono solo
   last[name] = now;
-  const volume = LEVEL[name] * (talking ? 0.45 : 1);
+  const volume = LEVEL[name] * (talking ? 0.45 : 1) * (master === 1 ? 0.35 : 1);
   try {
     if (sfx) {
       // Le carte variano appena di tono, così non sembrano una mitragliatrice.
@@ -62,7 +67,7 @@ export function play(name: Sound) {
   } catch {}
 }
 export function buzz(kind: "light" | "good" | "warn" = "light") {
-  if (process.env.EXPO_OS === "web") return;
+  if (process.env.EXPO_OS === "web" || !session().prefs.buzz || away()) return;
   const h =
     kind === "light" ? Haptics.selectionAsync()
     : Haptics.notificationAsync(kind === "good" ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
@@ -71,7 +76,7 @@ export function buzz(kind: "light" | "good" | "warn" = "light") {
 let speech: ReturnType<typeof setTimeout> | undefined;
 /** La voce aspetta che la carta si sia girata, e intanto gli effetti si abbassano. */
 export function say(text: string) {
-  if (!session().prefs.voice) return;
+  if (!session().prefs.voice || away()) return;
   hush();
   speech = setTimeout(() => {
     const done = () => { talking = false; };

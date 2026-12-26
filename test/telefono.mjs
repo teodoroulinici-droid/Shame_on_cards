@@ -19,6 +19,13 @@ const nodes = () => {
   } catch { return []; }
 };
 const tap = (n) => adb("shell", "input", "tap", String(n.x), String(n.y));
+/** Colore di un punto dello schermo, dalla schermata grezza. */
+const pixel = (x, y) => {
+  const b = execFileSync("adb", ["exec-out", "screencap"], { maxBuffer: 3e7 });
+  const w = b.readUInt32LE(0), h = b.readUInt32LE(4);
+  const i = b.length - w * h * 4 + (y * w + x) * 4;
+  return [b[i], b[i + 1], b[i + 2]];
+};
 const until = async (f, what, ms = 60000) => {
   const end = Date.now() + ms;
   let l = [];
@@ -67,7 +74,26 @@ try {
   while (Date.now() < end && bots[0].st?.ph !== "end") {
     const l = nodes(), has = (t) => l.find((n) => n.t === t && n.on);
     const step = async (k) => { if (!seen.has(k)) { seen.add(k); await wait(500); shot(k); } };
-    if (has("Gioca")) { await step("scelta"); tap(has("Gioca")); played++; await wait(900); }
+    const mine = l.filter((n) => n.id === "card" && n.h > 300);
+    if (!seen.has("dito") && has("Scegli una carta") && mine.length > 1) {
+      // La mano scorre di lato senza giocare niente, poi una carta si trascina in su e si lascia.
+      seen.add("dito");
+      const r = bots[0].st.r, y = mine[0].y;
+      adb("shell", "input", "swipe", "900", String(y), "250", String(y), "350"); await wait(900);
+      const after = nodes().filter((n) => n.id === "card" && n.h > 300);
+      if (after.map((n) => n.t).join() === mine.map((n) => n.t).join() && after[0]?.x === mine[0].x) throw Error("la mano non scorre di lato");
+      if (bots[0].st.r === r && bots[0].st.pl.includes("Android")) throw Error("scorrere la mano ha giocato una carta");
+      const c = after.find((n) => n.x > 250 && n.x < 850) ?? after[0];
+      const finger = (a, dy) => adb("shell", "input", "motionevent", a, String(c.x), String(c.y - dy));
+      finger("DOWN", 0); for (const dy of [30, 90, 180, 290, 420]) finger("MOVE", dy);
+      await wait(700);
+      const color = pixel(c.x, c.y - 420); shot("trascina");
+      finger("UP", 420); await wait(1500);
+      if (bots[0].st.r === r && !bots[0].st.pl.includes("Android")) throw Error("trascinare la carta in su non la gioca");
+      if (Math.min(...color) < 150) throw Error("la carta trascinata resta nascosta sotto la frase, colore " + color);
+      note("notice", `Mano: scorre di lato, la carta si trascina e si gioca lasciandola (colore sotto il dito ${color})`);
+      played++;
+    } else if (has("Gioca")) { await step("scelta"); tap(has("Gioca")); played++; await wait(900); }
     else if (l.some((n) => /^Scegli (una|2) cart/.test(n.t))) {
       await step("mano");
       const y = l.find((n) => /^(Fai ridere|Scegli 2 carte, in)/.test(n.t))?.y;
@@ -83,12 +109,29 @@ try {
   await wait(1500); shot("fine");
   await until((n) => /frasi della vergogna/.test(n.t), "riepilogo finale");
   if (!played) throw Error("il telefono non ha mai giocato una carta");
+  if (!seen.has("dito")) throw Error("non c'è stata occasione di provare il trascinamento");
+  bots[0].send({ again: 1 });
+  await until((n) => /^Turno 1,/.test(n.t), "rivincita immediata");
+  note("notice", "Rivincita partita senza passare dalla lobby");
+  tap(await until((n) => n.id === "menu", "tasto menu"));
+  tap(await until((n) => n.t === "Bassi", "volume dei suoni")); await wait(700); shot("menu");
+  tap(await until((n) => n.t === "Pieni", "volume dei suoni")); await wait(500);
+  adb("shell", "input", "keyevent", "4"); await wait(900);
   // Telefono in tasca per un po', poi di nuovo in gioco.
   adb("shell", "input", "keyevent", "3"); await wait(20000);
   adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
   bots[0].send({ leave: 1 });
   await until((n) => /ha chiusa|Crea una stanza/.test(n.t), "avviso di stanza chiusa", 60000);
   shot("chiusa");
+  // Il solito tavolo: si riapre con lo stesso codice e chi c'era si risiede.
+  tap(await until((n) => n.t === "Torna al tavolo", "solito tavolo"));
+  await until((n) => /^A tavola/.test(n.t), "tavolo riaperto", 20000);
+  bots[1].send({ back: 1 });
+  await until((n) => /Bot1/.test(n.t), "Bot1 di nuovo a tavola", 30000);
+  shot("tavolo");
+  note("notice", "Solito tavolo riaperto dal telefono, Bot1 si è riseduto da solo");
+  adb("shell", "input", "keyevent", "4");
+  tap(await until((n) => /^chiudi per tutti$/i.test(n.t), "domanda prima di uscire"));
   tap(await until((n) => n.t === "Inquadra il QR", "tasto QR"));
   tap(await until((n) => n.t === "Consenti la fotocamera", "richiesta fotocamera"));
   tap(await until((n) => /^(While using the app|Mentre usi)/.test(n.t), "permesso Android"));

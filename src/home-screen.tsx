@@ -8,7 +8,8 @@ import { Avatar } from "./avatar";
 import { ANSWERS, QUESTIONS } from "./cards";
 import { cleanCode, CODE_LENGTH, findCode, showCode } from "./crypto";
 import { Scanner } from "./qr";
-import { createRoom, joinRoom, setFace, setInvite, useSession } from "./session";
+import { Help } from "./menu";
+import { backToTable, createRoom, forgetTable, joinRoom, setFace, setInvite, useSession } from "./session";
 import { play } from "./sound";
 import { C, F, FOIL } from "./theme";
 import { Button, Note, Panel, QuestionCard, T, tap, Title } from "./ui";
@@ -21,14 +22,18 @@ const Fan = ({ side, text }: { side: 1 | -1; text: string }) => (
   </View>
 );
 
+/** "Anna", "Anna e Marco", "Anna, Marco e altri 3". */
+const list = (names: string[]) => names.length > 3 ? `${names.slice(0, 2).join(", ")} e altri ${names.length - 2}` : names.length > 1 ? `${names.slice(0, -1).join(", ")} e ${names.at(-1)}` : names[0];
+
 export function HomeScreen() {
   const update = useUpdate();
-  const { me, notice, invite } = useSession();
+  const { me, notice, invite, recent } = useSession();
   const inset = useSafeAreaInsets();
   const [name, setName] = useState(me.name);
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [scan, setScan] = useState(false);
+  const [help, setHelp] = useState(false);
   const nameField = useRef<ComponentRef<typeof TextInput>>(null);
 
   const named = () => {
@@ -79,7 +84,7 @@ export function HomeScreen() {
         {update ? (
           <Panel style={{ borderColor: C.lime }}>
             <Title size={18}>È uscita la versione {update}</Title>
-            <T style={{ color: C.dim }}>Con versioni diverse non ci si trova. Aggiornatela tutti prima di giocare.</T>
+            <T style={{ color: C.dim }}>Si installa sopra a quella che hai. Meglio averla tutti uguale prima di giocare.</T>
             <Button main label="Scarica l'aggiornamento" onPress={() => void Linking.openURL(DOWNLOAD).catch(() => {})} />
           </Panel>
         ) : null}
@@ -95,7 +100,19 @@ export function HomeScreen() {
             </View>
           </View>
           {error || notice ? <Note>{error || notice}</Note> : null}
-          <Button main label="Crea una stanza" onPress={() => { const n = named(); if (n) createRoom(n); }} style={{ minHeight: 58 }} />
+          {recent ? (
+            <View style={{ borderWidth: 1, borderColor: "#5A43A8", backgroundColor: "#191430", borderRadius: 16, borderCurve: "continuous", padding: 14, gap: 10 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <T kind="bold">Il solito tavolo</T>
+                  <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>Con {list(recent.names)}. Chi arriva prima lo apre, gli altri si siedono. Niente codici.</T>
+                </View>
+                <Pressable accessibilityRole="button" accessibilityLabel="Dimentica questo tavolo" onPress={() => { tap(); forgetTable(); }} hitSlop={6} style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}><T kind="bold" style={{ color: C.dim }}>✕</T></Pressable>
+              </View>
+              <Button main label="Torna al tavolo" onPress={() => { const n = named(); if (n) backToTable(n); }} style={{ minHeight: 56 }} />
+            </View>
+          ) : null}
+          <Button main={!recent} label="Crea una stanza" onPress={() => { const n = named(); if (n) createRoom(n); }} style={{ minHeight: 58 }} />
           <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
             <View style={{ flex: 1, height: 1, backgroundColor: C.line }} />
             <T style={{ color: C.dim, fontSize: 14 }}>oppure entra con un invito</T>
@@ -114,7 +131,9 @@ export function HomeScreen() {
         <T style={{ color: C.dim, fontSize: 14, lineHeight: 20, textAlign: "center" }}>
           A turno uno giudica, gli altri completano la frase con una carta. Vince la peggiore. Da 3 a 10 persone, {ANSWERS.length} risposte e {QUESTIONS.length} frasi, mai due volte nella stessa partita.{"\n"}Le partite sono cifrate: le legge solo chi ha l'invito.{"\n"}Versione {VERSION}
         </T>
+        <Button label="Come si gioca" onPress={() => setHelp(true)} />
       </ScrollView>
+      {help ? <Help close={() => setHelp(false)} /> : null}
       {scan ? <Scanner close={() => setScan(false)} onCode={(c) => { setScan(false); enter(c); }} /> : null}
     </KeyboardAvoidingView>
   );

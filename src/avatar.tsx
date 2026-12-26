@@ -12,6 +12,8 @@ const EYES = [
 const MOUTHS = [
   "M14 32q10 8 20 0", "M15 34h18", "M15 36q9-8 18 0", "M14 33l4-3 4 5 4-5 4 5 4-3", "M20 33a4 4 0 1 0 8 0a4 4 0 1 0-8 0", "M15 32q9 5 18-2",
 ];
+/** I giocatori finti sono dadi: Caso, Sfiga e Karma. */
+const PIPS = [[[15, 15], [33, 15], [24, 24], [15, 33], [33, 33]], [[24, 24]], [[15, 33], [24, 24], [33, 15]]];
 /** Faccia al neon: 6 occhi, 6 bocche, 6 colori. */
 export function Avatar({ face, size = 40, bot }: { face: number; size?: number; bot?: boolean }) {
   const color = TONES[Math.floor(face / 36) % 6];
@@ -21,7 +23,7 @@ export function Avatar({ face, size = 40, bot }: { face: number; size?: number; 
       <Rect x={2} y={2} width={44} height={44} rx={14} fill="#111116" stroke={bot ? "#A9A9B8" : color} strokeWidth={2.6} />
       {bot ? (
         <G fill="#F4F4F8">
-          {[[15, 15], [33, 15], [24, 24], [15, 33], [33, 33]].map(([x, y]) => <Circle key={x + "-" + y} cx={x} cy={y} r={3.4} />)}
+          {PIPS[face % 3].map(([x, y]) => <Circle key={x + "-" + y} cx={x} cy={y} r={3.4} />)}
         </G>
       ) : (
         <G stroke={color} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" fill="none">

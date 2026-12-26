@@ -1,4 +1,4 @@
-import { GHOST, State } from "./engine";
+import { isGhost, State } from "./engine";
 
 export type Award = { title: string; who: string; why: string };
 /** Premi di fine partita, calcolati dalla storia dei turni. */
@@ -12,14 +12,14 @@ export function awards(s: State): Award[] {
   const add = (c: Record<string, number>, k: string) => { c[k] = (c[k] ?? 0) + 1; };
   const lost: Record<string, number> = {}, ghost: Record<string, number> = {}, pet: Record<string, number> = {}, bet: Record<string, number> = {}, won: Record<string, number> = {};
   for (const h of s.history) {
-    h.lost.forEach((id) => { add(lost, id); if (h.id === GHOST) add(ghost, id); if (h.bets.includes(id)) add(bet, id); });
+    h.lost.forEach((id) => { add(lost, id); if (isGhost(h.id)) add(ghost, id); if (h.bets.includes(id)) add(bet, id); });
     if (h.bets.includes(h.id)) add(won, h.id);
     if (h.judge) add(pet, h.id + "|" + h.judge);
   }
   const a = top(lost, 3);
   if (a) out.push({ title: "Il più ignorato", who: name(a[0])!, why: `${a[1]} risposte finite nel nulla` });
   const b = top(ghost, 1);
-  if (b) out.push({ title: "Battuto dal Caso", who: name(b[0])!, why: b[1] === 1 ? "una volta, ed è bastata" : `${b[1]} volte, da uno che non legge` });
+  if (b) out.push({ title: "Umiliato da un dado", who: name(b[0])!, why: b[1] === 1 ? "una volta, ed è bastata" : `${b[1]} volte, da chi non sa leggere` });
   const c = top(pet, 2);
   if (c) {
     const [me, judge] = c[0].split("|");

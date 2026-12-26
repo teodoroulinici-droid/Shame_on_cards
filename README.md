@@ -26,6 +26,9 @@ Su iPhone, per installarla davvero serve un account sviluppatore Apple: `npx eas
 - `src/session.ts`: collegamento tra i telefoni, tramite due server MQTT pubblici e gratuiti.
   Tutto è cifrato (`src/crypto.ts`, XChaCha20-Poly1305) con una chiave ricavata dal codice della stanza.
   I server vedono solo indirizzi IP, orari e dimensioni dei messaggi. Per un server vostro cambiate `SERVERS`.
+  Il solito tavolo riusa lo stesso codice: chi arriva per primo lo apre, gli altri si siedono.
+- `src/hand.tsx`: la mano di carte (tocco, trascinamento, carte nuove). `src/table-screen.tsx`: il tavolo.
+- `src/menu.tsx`: menu, regole spiegate e uscita. `src/lobby-screen.tsx`, `src/home-screen.tsx`: il resto delle schermate.
 - `src/avatar.tsx`, `src/effects.tsx`, `src/sound.ts`: facce, reazioni e animazioni, suoni e voce.
 - `modules/sfx`: riproduzione degli effetti su Android (SoundPool).
 - `src/theme.ts`: colori e caratteri.

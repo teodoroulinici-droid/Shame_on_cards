@@ -4,11 +4,15 @@ import { ANSWERS, blanks, Card, QUESTIONS } from "./cards";
 export const HAND = 7;
 export const MAX_PLAYERS = 10;
 export const RESULT_SECONDS = 20;
-const JUDGE_MS = 75000; // senza tocchi del giudice, decide il caso
+/** Versione del motore di chi ospita: i tasti nuovi si mostrano solo se il suo telefono li capisce. */
+export const API = 2;
+export const JUDGE_MS = 75000; // senza tocchi del giudice, decide il caso
 /** Di serie si parte cattivi: Senza perdono, Umorismo nero, Demenziale, Sul personale. */
 const DEFAULT_PACKS = [0, 4, 5, 6];
 export const MAX_EXTRA = 40;
-export const GHOST = "CASO";
+/** Giocatori finti: buttano giù carte a occhi chiusi. */
+export const GHOSTS = [["CASO", "Il Caso"], ["CASO2", "La Sfiga"], ["CASO3", "Il Karma"]] as const;
+export const isGhost = (id: string) => GHOSTS.some((g) => g[0] === id);
 const EXTRA = 10000; // da qui in su: carte scritte dal gruppo
 const WRITTEN = 20000; // da qui in su: risposte inventate nei turni "Scrivila tu"
 const OFFLINE_MS = 22000;
@@ -20,6 +24,7 @@ export type Player = {
   face: number;
   bot?: boolean;
   score: number;
+  won?: number; // partite vinte da quando il tavolo è aperto
   hand: number[];
   on: boolean;
   swap: boolean; // può ancora cambiare mano
@@ -33,6 +38,8 @@ export type Round = { q: number; cards: number[]; name: string; id: string; judg
 export type State = {
   code: string;
   host: string;
+  api?: number;
+  born?: number; // quando è nata questa seduta: lo stesso codice può servire per più serate
   term: number; // cresce a ogni passaggio di mano: vince il più alto
   match: string;
   star: string[]; // giocatori nominati nella frase
@@ -68,12 +75,13 @@ export type State = {
   history: Round[];
 };
 export type Action =
-  | { t: "set"; packs?: number[]; goal?: number; seconds?: number; ghost?: boolean; twists?: boolean }
+  | { t: "set"; packs?: number[]; goal?: number; seconds?: number; ghost?: boolean | number; twists?: boolean }
   | { t: "add"; text: string }
   | { t: "del"; text: string }
   | { t: "face"; face: number }
   | { t: "start" }
   | { t: "play"; cards: number[]; round: number; bet?: boolean }
+  | { t: "unplay"; round: number }
   | { t: "write"; text: string; round: number; bet?: boolean }
   | { t: "toss"; card: number; round: number }
   | { t: "untoss"; round: number }
@@ -85,7 +93,7 @@ export type Action =
   | { t: "pick"; i: number; round: number }
   | { t: "next"; round: number }
   | { t: "skip"; round: number }
-  | { t: "again" }
+  | { t: "again"; go?: boolean }
   | { t: "kick"; id: string }
   | { t: "bye" };
 export type Hello = { id: string; dev?: string; name: string; face: number; acts: (Action & { q: number })[] };
@@ -150,13 +158,14 @@ export class Engine {
       this.s = saved.s;
       this.deck = saved.deck;
       this.last = saved.last;
-      this.deadline = saved.deadline;
+      // App riaperta dopo un po': nessuno deve trovarsi il tempo già scaduto.
+      this.deadline = saved.deadline && Math.max(saved.deadline, this.now() + 15000);
       this.dealtA = readBits(saved.dealt?.a);
       this.dealtQ = readBits(saved.dealt?.q);
       this.s.players.forEach((p) => (this.seen[p.id] = this.now()));
     } else {
       this.s = {
-        code, host: me.id, term: 1, match: "", star: [], kicked: [], pool: 0, twists: true, special: "none", turnOf: "", texts: [], votes: {}, bets: [], gain: 1, tie: false, bad: [], badQ: [], phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
+        code, host: me.id, api: API, born: this.now(), term: 1, match: "", star: [], kicked: [], pool: 0, twists: true, special: "none", turnOf: "", texts: [], votes: {}, bets: [], gain: 1, tie: false, bad: [], badQ: [], phase: "lobby", goal: 5, seconds: 90, packs: DEFAULT_PACKS,
         players: [this.seat(me.id, me.name, me.face, me.dev)], round: 0, judge: "", question: 0,
         played: {}, order: [], open: [], winner: null, left: 0, dry: false, fate: false, extra: [], history: [],
       };
@@ -167,7 +176,7 @@ export class Engine {
   /** Continua una partita ospitata da un altro telefono. Il mazzo si ricompone senza le carte già viste. */
   static takeOver(s: State, me: { id: string; name: string; face: number; dev?: string }, memory: Memory, seen: { a: Set<number>; q: Set<number> }, last: Record<string, number>, now: () => number = Date.now) {
     const old = s.host;
-    const copy: State = { ...JSON.parse(JSON.stringify(s)), host: me.id, term: s.term + 1 };
+    const copy: State = { ...JSON.parse(JSON.stringify(s)), host: me.id, api: API, term: s.term + 1 };
     const e = new Engine(s.code, me, memory, { s: copy, deck: { a: [], q: [] }, last: { ...last }, deadline: 0 }, now);
     const gone = new Set([...seen.a, ...copy.players.flatMap((p) => p.hand), ...Object.values(copy.played).flat(), ...copy.history.flatMap((h) => h.cards)]);
     const asked = new Set([...seen.q, copy.question, ...copy.history.map((h) => h.q)]);
@@ -203,6 +212,10 @@ export class Engine {
 
   save(): Saved {
     return { s: this.s, deck: this.deck, last: this.last, deadline: this.deadline, dealt: this.dealt() };
+  }
+  /** Millisecondi che restano alla fase in corso, 0 se non c'è un limite. */
+  remaining() {
+    return this.deadline && ["play", "judge", "result"].includes(this.s.phase) ? Math.max(1, this.deadline - this.now()) : 0;
   }
   dealt(): Dealt {
     return { a: packBits(this.dealtA), q: packBits(this.dealtQ) };
@@ -280,9 +293,8 @@ export class Engine {
       this.deal(p);
     });
     if (!this.deck.q.length || s.players.some((p) => p.hand.length < 3)) {
-      s.phase = "end";
       s.dry = true;
-      return;
+      return this.finish();
     }
     s.question = this.deck.q.shift()!;
     this.dealtQ.add(s.question);
@@ -332,6 +344,13 @@ export class Engine {
     this.deadline = this.now() + RESULT_SECONDS * 1000;
     s.phase = "result";
   }
+  private finish() {
+    const s = this.s;
+    s.phase = "end";
+    const top = Math.max(...s.players.map((p) => p.score));
+    const best = s.players.filter((p) => p.score === top);
+    if (best.length === 1) best[0].won = (best[0].won ?? 0) + 1; // il pareggio non lo vince nessuno
+  }
   private check() {
     const s = this.s;
     if (s.phase !== "play") return;
@@ -355,7 +374,8 @@ export class Engine {
         this.count();
         if (a.ghost !== undefined) {
           s.players = s.players.filter((x) => !x.bot);
-          if (a.ghost && s.players.length < MAX_PLAYERS) s.players.push({ ...this.seat(GHOST, "Il Caso", 0), bot: true });
+          const n = Math.min(a.ghost === true ? 1 : Number(a.ghost) || 0, GHOSTS.length, MAX_PLAYERS - s.players.length);
+          GHOSTS.slice(0, n).forEach(([gid, name], i) => s.players.push({ ...this.seat(gid, name, i), bot: true }));
         }
         return;
       case "add": {
@@ -395,6 +415,16 @@ export class Engine {
         p.hand = p.hand.filter((c) => !a.cards.includes(c));
         if (a.bet && p.score > 0) s.bets = [...s.bets, id];
         return this.check();
+      }
+      case "unplay": {
+        // Finché gli altri stanno ancora scegliendo si può riprendere quello che si è giocato.
+        const mine = s.played[id];
+        if (s.phase !== "play" || !mine || p.bot || a.round !== s.round) return;
+        const { [id]: _, ...rest } = s.played;
+        s.played = rest;
+        s.bets = s.bets.filter((x) => x !== id);
+        p.hand = [...p.hand, ...mine.filter((c) => c < WRITTEN)];
+        return;
       }
       case "write": {
         const text = String(a.text ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -447,17 +477,17 @@ export class Engine {
         s.left = this.deck.a.length;
         return;
       case "open":
-        if (s.phase === "judge" && judge && s.order[a.i] && !s.open.includes(a.i)) {
-          s.open.push(a.i);
-          this.deadline = this.now() + JUDGE_MS;
-        }
+        if (s.phase !== "judge" || !judge || !s.order[a.i]) return;
+        if (!s.open.includes(a.i)) s.open.push(a.i);
+        this.deadline = this.now() + JUDGE_MS; // anche rileggere una risposta è un segno di vita
         return;
       case "pick":
-        if (s.phase !== "judge" || !judge || a.round !== s.round || !s.order[a.i] || s.open.length < s.order.length) return;
+        if (s.phase !== "judge" || !judge || a.round !== s.round || !s.order[a.i]) return;
+        s.open = s.order.map((_, i) => i); // chi sceglie le ha scoperte tutte, anche se un messaggio si è perso
         return this.award(a.i);
       case "next":
         if (s.phase !== "result" || a.round !== s.round || !(boss || judge)) return;
-        if (s.players.some((x) => x.score >= s.goal)) s.phase = "end";
+        if (s.players.some((x) => x.score >= s.goal)) this.finish();
         else this.turn();
         return;
       case "skip":
@@ -470,6 +500,7 @@ export class Engine {
         Object.assign(s, { phase: "lobby", bad: [], badQ: [] });
         this.count();
         s.players.forEach((x) => Object.assign(x, { score: 0, hand: [] }));
+        if (a.go) this.act(id, { t: "start" });
         return;
       case "kick": {
         const out = boss && a.id !== id ? this.find(a.id) : undefined;
@@ -491,7 +522,7 @@ export class Engine {
 
   /** Messaggio arrivato dalla rete: può essere ripetuto o malformato. */
   hear(m: Hello) {
-    if (!m || typeof m.id !== "string" || !m.id || m.id.length > 12 || m.id === this.s.host || m.id === GHOST) return;
+    if (!m || typeof m.id !== "string" || !m.id || m.id.length > 12 || m.id === this.s.host || isGhost(m.id)) return;
     if (this.s.kicked.includes(m.id) || (m.dev && this.s.kicked.includes(m.dev))) return;
     const acts = Array.isArray(m.acts) ? m.acts.filter((a) => a && typeof a.q === "number") : [];
     let p = this.find(m.id);

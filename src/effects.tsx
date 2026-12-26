@@ -86,6 +86,18 @@ export function Flip({ open, front, back }: { open: boolean; front: ReactNode; b
   return <Animated.View style={{ transform: [{ perspective: 900 }, { rotateX: a.interpolate({ inputRange: [0, 1], outputRange: ["88deg", "0deg"] }) }] }}>{shown ? front : back}</Animated.View>;
 }
 
+/** Il giudice ha tempo, ma non per sempre: la barra compare solo negli ultimi 20 secondi. Lo spazio c'è già, così niente si sposta sotto il dito. */
+export function LastCall({ until, alarm }: { until: number; alarm: boolean }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const ms = until - Date.now() - 20000;
+    setOn(until > 0 && ms <= 0);
+    if (ms <= 0) return;
+    const t = setTimeout(() => setOn(true), ms);
+    return () => clearTimeout(t);
+  }, [until]);
+  return <View style={{ height: 20, justifyContent: "center" }}>{on ? <TimeBar until={until} total={20} alarm={alarm} /> : null}</View>;
+}
 /** Barra del tempo che si accorcia; negli ultimi secondi ticchetta. */
 export function TimeBar({ until, total, alarm }: { until: number; total: number; alarm: boolean }) {
   const [now, setNow] = useState(Date.now);
