@@ -1,4 +1,6 @@
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { Asset } from "expo-asset";
+import { requireOptionalNativeModule } from "expo";
 import * as Haptics from "expo-haptics";
 import * as Speech from "expo-speech";
 import { session } from "./session";
@@ -17,19 +19,45 @@ const FILES = {
   final: require("../assets/sounds/final.wav"),
 };
 export type Sound = keyof typeof FILES;
-const players: Partial<Record<Sound, AudioPlayer>> = {};
+/** Volume di ciascuno: più suoni insieme non devono saturare la cassa. */
+const LEVEL: Record<Sound, number> = { select: 0.5, flip: 0.7, deal: 0.65, reveal: 0.75, pop: 0.45, tick: 0.7, point: 0.65, win: 0.8, lose: 0.8, twist: 0.8, final: 0.85 };
 
-/** Carica tutto all'avvio, così il primo suono non arriva in ritardo, e lascia suonare la musica di sottofondo. */
-export function warmUp() {
-  setAudioModeAsync({ interruptionMode: "mixWithOthers", playsInSilentMode: false }).catch(() => {});
-  try {
-    for (const k of Object.keys(FILES) as Sound[]) players[k] ??= createAudioPlayer(FILES[k]);
-  } catch {}
+// Su Android gli effetti passano dal nostro modulo (modules/sfx). Altrove resta expo-audio, con due lettori a turno.
+type Sfx = { load(name: string, path: string): number; play(name: string, volume: number, rate: number): boolean };
+const sfx = requireOptionalNativeModule<Sfx>("Sfx");
+const players: Partial<Record<Sound, AudioPlayer[]>> = {};
+const last: Partial<Record<Sound, number>> = {};
+let talking = false;
+
+/** Carica tutto all'avvio, così il primo suono non arriva in ritardo. */
+export async function warmUp() {
+  if (!sfx) {
+    setAudioModeAsync({ interruptionMode: "mixWithOthers", playsInSilentMode: false }).catch(() => {});
+    return;
+  }
+  for (const k of Object.keys(FILES) as Sound[]) {
+    try {
+      const [file] = await Asset.loadAsync(FILES[k]);
+      if (file.localUri) sfx.load(k, file.localUri.replace(/^file:\/\//, ""));
+    } catch {}
+  }
 }
 export function play(name: Sound) {
   if (!session().prefs.sound) return;
+  const now = Date.now();
+  if (now - (last[name] ?? 0) < 60) return; // due eventi nello stesso istante fanno un suono solo
+  last[name] = now;
+  const volume = LEVEL[name] * (talking ? 0.45 : 1);
   try {
-    const p = (players[name] ??= createAudioPlayer(FILES[name]));
+    if (sfx) {
+      // Le carte variano appena di tono, così non sembrano una mitragliatrice.
+      sfx.play(name, volume, name === "flip" || name === "select" || name === "pop" ? 0.95 + Math.random() * 0.1 : 1);
+      return;
+    }
+    const pair = (players[name] ??= [createAudioPlayer(FILES[name]), createAudioPlayer(FILES[name])]);
+    const p = pair.shift()!;
+    pair.push(p);
+    p.volume = volume;
     Promise.resolve(p.seekTo(0)).then(() => p.play()).catch(() => {});
   } catch {}
 }
@@ -40,15 +68,25 @@ export function buzz(kind: "light" | "good" | "warn" = "light") {
     : Haptics.notificationAsync(kind === "good" ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Warning);
   h.catch(() => {});
 }
+let speech: ReturnType<typeof setTimeout> | undefined;
+/** La voce aspetta che la carta si sia girata, e intanto gli effetti si abbassano. */
 export function say(text: string) {
   if (!session().prefs.voice) return;
+  hush();
+  speech = setTimeout(() => {
+    const done = () => { talking = false; };
+    try {
+      talking = true;
+      Speech.speak(text, { language: "it-IT", rate: 0.95, pitch: 0.85, onDone: done, onStopped: done, onError: done });
+    } catch {
+      done();
+    }
+  }, 420);
+}
+export function hush() {
+  clearTimeout(speech);
+  talking = false;
   try {
     Speech.stop();
-    Speech.speak(text, { language: "it-IT", rate: 0.95, pitch: 0.85 });
   } catch {}
 }
-export const hush = () => {
-  try {
-    Speech.stop();
-  } catch {}
-};

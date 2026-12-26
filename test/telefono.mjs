@@ -45,6 +45,7 @@ try {
   adb("install", "-r", process.argv[2]);
   adb("shell", "settings", "put", "global", "hide_error_dialogs", "1");
   await wait(20000); // il telefono finto finisce di svegliarsi
+  adb("logcat", "-G", "16M"); // altrimenti i primi messaggi vanno persi
   adb("logcat", "-c");
   adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
   const name = await until((n) => n.id === "name", "campo nome", 120000);
@@ -98,6 +99,12 @@ try {
   await until((n) => /^Codice /.test(n.t) || n.id === "room-code", "codice nuova stanza");
   shot("qr");
   note("notice", `Fotocamera ok, stanza creata in meno di ${Date.now() - t0} ms`);
+  const audio = adb("logcat", "-d", "-s", "Sfx").split("\n");
+  const loaded = Math.max(0, ...audio.map((r) => Number((r.match(/caricati (\d+)/) || [])[1] || 0)));
+  const plays = audio.filter((r) => /suona /.test(r)).length;
+  const lost = audio.filter((r) => /non riprodotto|errore/.test(r));
+  if (loaded !== 11 || plays < 8 || lost.length) throw Error(`suoni: caricati ${loaded} su 11, riprodotti ${plays}, falliti ${lost.length} ${lost[0] || ""}`);
+  note("notice", `Suoni: ${loaded} caricati, ${plays} riprodotti, nessuno perso`);
   note("notice", `Partita completa su Android: ${played} carte giocate, ${judged} turni da giudice, ripresa dopo la pausa riuscita`);
 } catch (e) {
   note("error", String(e.message)); process.exitCode = 1;

@@ -27,4 +27,5 @@ Su iPhone, per installarla davvero serve un account sviluppatore Apple: `npx eas
   Tutto è cifrato (`src/crypto.ts`, XChaCha20-Poly1305) con una chiave ricavata dal codice della stanza.
   I server vedono solo indirizzi IP, orari e dimensioni dei messaggi. Per un server vostro cambiate `SERVERS`.
 - `src/avatar.tsx`, `src/effects.tsx`, `src/sound.ts`: facce, reazioni e animazioni, suoni e voce.
+- `modules/sfx`: riproduzione degli effetti su Android (SoundPool).
 - `src/theme.ts`: colori e caratteri.
