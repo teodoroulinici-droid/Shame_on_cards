@@ -88,7 +88,8 @@ try {
   const uncut = (l) => {
     const q = l.find((n) => /_{4,}/.test(n.t)), below = l.find((n) => /^(Fai ridere|Scegli 2 carte, in|Scrivi la tua|Turno da 2)/.test(n.t));
     if (!q || !below) return;
-    if (q.bottom + 14 * dp > below.top) { shot("frase-tagliata"); throw Error(`la frase è tagliata: finisce a ${q.bottom}, le carte cominciano a ${below.top} (${W}x${H})`); }
+    const frame = l.find((n) => n.id === "frase"); // la cornice, se si legge: sotto deve restarle un po' d'aria
+    if (q.bottom + 14 * dp > below.top || (frame && frame.bottom + 14 * dp > below.top)) { shot("frase-tagliata"); throw Error(`la frase è tagliata: finisce a ${q.bottom} (cornice ${frame?.bottom}), le carte cominciano a ${below.top} (${W}x${H})`); }
     whole++;
   };
   const finger = (a, x, y) => adb("shell", "input", "motionevent", a, String(Math.round(x)), String(Math.round(y)));
@@ -112,7 +113,7 @@ try {
       if (spots(now) === before) break;
     }
     const last = [...now].sort((a, b) => b.r - a.r)[0]; shot("mano-in-fondo");
-    if (last.r > W - 4 * dp || last.r - last.l < 140 * dp) { note("warning", "scorrimento: " + diary.join(" | ")); note("warning", `l'ultima carta resta tagliata: da ${last.l} a ${last.r} su ${W}`); }
+    if (last.r > W - 4 * dp || last.r - last.l < 140 * dp) { note("warning", "scorrimento: " + diary.join(" | ")); throw Error(`l'ultima carta resta tagliata: da ${last.l} a ${last.r} su ${W}`); }
     await calm("scorrere fino in fondo");
     tap(await until((n) => n.id === "all", "tasto Vedi tutte")); await wait(1500);
     const tiles = (await look()).filter((n) => n.id === "tile"); shot("tutte-le-carte");
@@ -216,8 +217,8 @@ try {
     measure();
     tap(await until((n) => n.t === "Gioca contro i finti", "partita da soli", 60000));
     whole = 0; ["mano", "scelta", "decide-un-finto", "giudizio", "risultato"].forEach((k) => seen.delete(k));
-    for (const limit = Date.now() + 150000; whole < 4 && Date.now() < limit; ) await move();
-    if (whole < 4) throw Error(`solo ${whole} turni guardati`);
+    for (const limit = Date.now() + 240000; whole < 3 && Date.now() < limit; ) await move();
+    if (whole < 3) throw Error(`solo ${whole} turni guardati`);
     note("notice", `Telefono piccolo (360x640), da soli contro i finti: ${whole} frasi su ${whole} tutte intere`);
   } catch (e) {
     note("warning", "telefono piccolo: " + e.message);

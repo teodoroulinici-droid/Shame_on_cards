@@ -354,7 +354,7 @@ function Table({ s }: { s: State }) {
           </View>
         ) : null}
         {armed ? <View pointerEvents="none" style={st.drop}><T kind="bold" style={{ color: C.text, fontSize: 15, lineHeight: 20 }}>{take(sel[0]).length < need ? "Lascia: sarà la prima" : "Lascia e la giochi"}</T></View> : null}
-        <FitCard sizes={FITS(wide, k)} height={wide ? 190 * k : waiting ? 230 : 190} worst={sentence(q, worst)}
+        <FitCard kind={waiting ? "wait" : "play"} sizes={FITS(wide, k)} height={wide ? 190 * k : waiting ? 230 : 190} worst={sentence(q, worst)}
           room={sizes.view && sizes.view - 30 - (sizes.twist ? sizes.twist + 16 : 0) - (waiting ? sizes.wait + 16 : 0)}
         ><Filled question={q} cards={judge ? [] : write && !played ? (own.trim() ? [own.trim()] : []) : text(played ?? sel)} /></FitCard>
         {waiting ? (

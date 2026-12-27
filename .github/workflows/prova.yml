@@ -15,7 +15,7 @@ jobs:
       - run: npm ci
       - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --alias:expo-crypto=./test/random.js --outfile=bot.cjs
       - uses: actions/download-artifact@v4
-        with: { name: shame-on-cards-apk, run-id: 52165487713, github-token: "${{ github.token }}" }
+        with: { name: shame-on-cards-apk, run-id: 52170353545, github-token: "${{ github.token }}" }
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm

@@ -49,7 +49,7 @@ const lines = (font: number, tight?: boolean) => ({ fontSize: font, lineHeight: 
 /** Carta con la frase, dentro la cornice olografica. */
 export function QuestionCard({ children, height = 250, width = 290, font = 21, tight }: { children: ReactNode; height?: number; width?: number; font?: number; tight?: boolean }) {
   return (
-    <View style={[s.glow, { width: "100%", maxWidth: width }]}>
+    <View testID="frase" style={[s.glow, { width: "100%", maxWidth: width }]}>
       <Holo width={tight ? 6 : 8}>
         <View style={[s.question, { minHeight: height }, tight ? { padding: 14 } : null]}>
           <LinearGradient pointerEvents="none" colors={["#1D1A2B", "#0D0D12"]} style={[StyleSheet.absoluteFill, { borderRadius: 16 }]} />
@@ -64,16 +64,19 @@ export function QuestionCard({ children, height = 250, width = 290, font = 21, t
 export type Fit = { font: number; width: number; tight?: boolean };
 const EDGE = { loose: 28, tight: 20 }; // cornice più margine, per lato
 const FOOT = 42; // faccina in fondo alla carta e il suo spazio
+const before: Record<string, { i: number; room: number }> = {}; // l'ultima misura buona: il turno dopo parte già da quella
 /**
  * Carta che sta sempre tutta nello schermo. Prova di nascosto ogni misura con la frase più lunga che può venirne fuori (worst)
  * e usa la prima che entra in "room": così non si taglia niente, e il testo non cambia misura mentre si scelgono le carte.
  */
-export function FitCard({ children, worst, room, height, sizes }: { children: ReactNode; worst: string; room: number; height: number; sizes: Fit[] }) {
+export function FitCard({ children, worst, room, height, sizes, kind }: { children: ReactNode; worst: string; room: number; height: number; sizes: Fit[]; kind: string }) {
   const [tall, setTall] = useState<number[]>([]);
   const needs = (i: number) => tall[i] + (sizes[i].tight ? EDGE.tight * 2 : EDGE.loose * 2 + FOOT);
   const known = room > 0 && sizes.every((_, i) => tall[i] > 0);
-  const fits = known ? sizes.findIndex((_, i) => needs(i) <= room) : 0;
-  const size = sizes[fits < 0 ? sizes.length - 1 : fits];
+  const fits = known ? sizes.findIndex((_, i) => needs(i) <= room) : before[kind]?.i ?? 0;
+  const pick = fits < 0 ? sizes.length - 1 : Math.min(fits, sizes.length - 1);
+  const size = sizes[pick], space = known ? room : before[kind]?.room ?? 0;
+  useEffect(() => { if (known) before[kind] = { i: pick, room }; }, [known, kind, pick, room]);
   return (
     <View style={{ width: "100%", alignSelf: "center" }}>
       <View aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden pointerEvents="none" style={{ height: 0, overflow: "hidden", alignItems: "center" }}>
@@ -85,7 +88,7 @@ export function FitCard({ children, worst, room, height, sizes }: { children: Re
           </View>
         ))}
       </View>
-      <QuestionCard {...size} height={Math.max(0, Math.min(height, known ? room - (size.tight ? 12 : 16) : height))}>{children}</QuestionCard>
+      <QuestionCard {...size} height={Math.max(0, Math.min(height, space ? space - (size.tight ? 12 : 16) : height))}>{children}</QuestionCard>
     </View>
   );
 }
