@@ -156,7 +156,11 @@ try {
   while (Date.now() < end && bots[0].st?.ph !== "end") await move();
   if (bots[0].st?.ph !== "end") throw Error("partita non finita, fase " + JSON.stringify(bots[0].st));
   await wait(1500); shot("fine");
-  await until((n) => /frasi della vergogna/.test(n.t), "riepilogo finale");
+  // Con tanti premi il riepilogo sta più in basso: si scorre fin lì, come farebbe chiunque.
+  for (let k = 0; k < 6 && !(await look()).some((n) => /frasi della vergogna/.test(n.t)); k++) {
+    adb("shell", "input", "swipe", String(W >> 1), String(Math.round(0.7 * H)), String(W >> 1), String(Math.round(0.35 * H)), "400"); await wait(800);
+  }
+  await until((n) => /frasi della vergogna/.test(n.t), "riepilogo finale", 15000);
   if (!played) throw Error("il telefono non ha mai giocato una carta");
   if (!seen.has("dito")) throw Error("non c'è stata occasione di provare il trascinamento");
   bots[0].send({ again: 1 });
