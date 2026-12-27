@@ -1,0 +1,35 @@
+# Ramo temporaneo: riprova solo il telefono emulato con un APK già compilato, e lascia le schermate nel ramo prova-foto.
+name: Prova Android
+on:
+  push:
+    branches: [prova-android]
+jobs:
+  prova:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: write, actions: read }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx -y esbuild@0.25.0 test/bot.ts --bundle --platform=node --alias:@react-native-async-storage/async-storage=./test/storage.js --alias:expo-crypto=./test/random.js --outfile=bot.cjs
+      - uses: actions/download-artifact@v4
+        with: { name: shame-on-cards-apk, run-id: 52165487713, github-token: "${{ github.token }}" }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: node test/telefono.mjs shame-on-cards.apk
+      - name: Schermate
+        if: always()
+        run: |
+          cd schermate && git init -q && git checkout -q -b prova-foto && git add -A
+          git -c user.name=prova -c user.email=prova@users.noreply.github.com commit -qm "Schermate della prova"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" prova-foto
