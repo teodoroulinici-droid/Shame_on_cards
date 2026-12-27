@@ -5,7 +5,7 @@ export const HAND = 7;
 export const MAX_PLAYERS = 10;
 export const RESULT_SECONDS = 20;
 /** Versione del motore di chi ospita: i tasti nuovi si mostrano solo se il suo telefono li capisce. */
-export const API = 2;
+export const API = 3;
 export const JUDGE_MS = 75000; // senza tocchi del giudice, decide il caso
 /** Di serie si parte cattivi: Senza perdono, Umorismo nero, Demenziale, Sul personale. */
 const DEFAULT_PACKS = [0, 4, 5, 6];
@@ -13,6 +13,11 @@ export const MAX_EXTRA = 40;
 /** Giocatori finti: buttano giù carte a occhi chiusi. */
 export const GHOSTS = [["CASO", "Il Caso"], ["CASO2", "La Sfiga"], ["CASO3", "Il Karma"]] as const;
 export const isGhost = (id: string) => GHOSTS.some((g) => g[0] === id);
+/**
+ * Quanti finti servono con tante persone presenti. Servono almeno due risposte da confrontare, quindi in due
+ * ne entrano, e da soli entrano tutti: uno alla volta fanno anche il giudice.
+ */
+export const wanted = (people: number, asked: number) => (people >= 3 ? asked : people === 2 ? asked || 2 : GHOSTS.length);
 const EXTRA = 10000; // da qui in su: carte scritte dal gruppo
 const WRITTEN = 20000; // da qui in su: risposte inventate nei turni "Scrivila tu"
 const OFFLINE_MS = 22000;
@@ -71,6 +76,9 @@ export type State = {
   dry: boolean;
   fate: boolean; // il giudice era assente: ha deciso il caso
   worn?: string[]; // carte del gruppo già uscite in questa stanza, dalla più vecchia
+  ghosts?: number; // finti chiesti da chi ospita; gli altri entrano ed escono da soli
+  solo?: boolean; // una persona sola, per scelta: giudicano anche i finti
+  pause?: { who: string } | null; // rimasti in uno: tutto fermo finché non si decide
   extra: string[]; // carte scritte dal gruppo
   history: Round[];
 };
@@ -93,10 +101,12 @@ export type Action =
   | { t: "pick"; i: number; round: number }
   | { t: "next"; round: number }
   | { t: "skip"; round: number }
+  | { t: "solo" }
   | { t: "again"; go?: boolean }
   | { t: "kick"; id: string }
   | { t: "bye" };
-export type Hello = { id: string; dev?: string; name: string; face: number; acts: (Action & { q: number })[] };
+/** off: la scheda si sta chiudendo, meglio saperlo subito. */
+export type Hello = { off?: boolean; id: string; dev?: string; name: string; face: number; acts: (Action & { q: number })[] };
 /** Memoria del telefono: carte già viste, bocciate e vincenti. Mai le carte scritte dal gruppo. */
 export type Memory = { a: string[]; q: string[]; ban: string[]; wins: Record<string, number>; match: string; n: number };
 export const newMemory = (): Memory => ({ a: [], q: [], ban: [], wins: {}, match: "", n: 0 });
@@ -129,8 +139,7 @@ export const shuffle = <T,>(list: T[]) => {
   return a;
 };
 export const answerText = (s: State, card: number) => (card >= WRITTEN ? s.texts[card - WRITTEN] : card >= EXTRA ? s.extra[card - EXTRA] : ANSWERS[card]?.t) ?? "Carta smarrita";
-export const enoughCards = (s: State) =>
-  s.pool >= s.players.length * HAND + (s.players.length - 1) * s.goal;
+export const enoughCards = (s: State, seats = s.players.length) => s.pool >= seats * HAND + (seats - 1) * s.goal;
 export const isStock = (card: number) => card < EXTRA;
 export const canToss = (s: State, p: Player) => p.toss !== s.round && s.left > s.players.length;
 export const canSwap = (s: State) => s.left >= HAND + s.players.length * 2;
@@ -142,6 +151,7 @@ export class Engine {
   deck: { a: number[]; q: number[] } = { a: [], q: [] };
   last: Record<string, number> = {};
   deadline = 0;
+  stepAt = 0; // prossimo gesto del finto che giudica
   dealtA = new Set<number>();
   dealtQ = new Set<number>();
   private seen: Record<string, number> = {};
@@ -189,19 +199,23 @@ export class Engine {
       if (p.id === me.id) p.on = true;
     });
     e.deadline = copy.phase === "play" ? (copy.seconds ? now() + copy.seconds * 1000 : 0) : now() + (copy.phase === "judge" ? JUDGE_MS : RESULT_SECONDS * 1000);
-    e.check();
-    e.checkVotes();
+    if (!e.lonely()) {
+      if (copy.phase === "play") e.crowd();
+      e.check();
+      e.checkVotes();
+    }
     return e;
   }
-  /** Chi ospita esce ma lascia il tavolo a un altro. */
-  handOver() {
+  /** Chi ospita esce ma lascia il tavolo a un altro. Con "back" il posto resta suo: magari sta solo ricaricando la pagina. */
+  handOver(back = false) {
     const s = this.s;
     const next = s.players.find((p) => p.on && !p.bot && p.id !== s.host);
     if (!next) return false;
     const me = this.find(s.host)!;
     s.host = next.id;
     s.term++;
-    this.act(me.id, { t: "bye" });
+    if (back) this.lose(me);
+    else this.act(me.id, { t: "bye" });
     return true;
   }
   count() {
@@ -229,6 +243,56 @@ export class Engine {
   }
   private get here() {
     return this.s.players.filter((p) => p.on);
+  }
+  private get people() {
+    return this.here.filter((p) => !p.bot);
+  }
+
+  /** Fa entrare i finti che mancano e uscire quelli di troppo. Chi entra a turno iniziato gioca subito. */
+  private crowd() {
+    const s = this.s;
+    const bots = s.players.filter((p) => p.bot);
+    const want = wanted(this.people.length, s.ghosts ?? bots.length);
+    if (bots.length > want && s.phase !== "play") {
+      const out = bots.slice(want).map((p) => p.id);
+      s.players = s.players.filter((p) => !out.includes(p.id));
+    }
+    for (const [i, [id, name]] of GHOSTS.entries()) {
+      if (s.players.filter((p) => p.bot).length >= want) break;
+      if (this.find(id)) continue;
+      const p = { ...this.seat(id, name, i), bot: true };
+      s.players.push(p);
+      if (s.phase !== "play") continue;
+      this.deal(p);
+      this.random(p);
+    }
+  }
+  /** Rimasti in uno a partita iniziata: ci si ferma. Si riparte se torna qualcuno, o se si sceglie di andare avanti con i finti. */
+  private lonely(who = "") {
+    const s = this.s;
+    if (this.people.length > 1) {
+      s.solo = false;
+      if (s.pause) this.resume();
+      return false;
+    }
+    if (!s.solo && !s.pause && (s.phase === "play" || s.phase === "judge" || s.phase === "result"))
+      s.pause = { who: who || s.players.filter((p) => !p.on && !p.bot).map((p) => p.name).join(" e ") };
+    return !!s.pause;
+  }
+  private resume() {
+    const s = this.s;
+    s.pause = null;
+    if (this.deadline) this.deadline = Math.max(this.deadline, this.now() + 20000);
+    // Il giudice non c'è più: la frase in corso non ha senso, se ne pesca un'altra.
+    if (s.phase !== "result" && s.special !== "all" && !this.find(s.judge)?.on) this.turn();
+  }
+  /** Qualcuno non risponde più: il posto resta suo, la partita si adegua. */
+  private lose(p: Player) {
+    p.on = false;
+    if (this.lonely(p.name)) return;
+    if (this.s.phase === "play") this.crowd();
+    this.check();
+    this.checkVotes();
   }
 
   /** Prima le carte mai viste, poi le viste da più tempo. Mai doppioni nella stessa partita. */
@@ -272,7 +336,9 @@ export class Engine {
 
   private turn() {
     const s = this.s;
-    const humans = this.here.filter((p) => !p.bot).length;
+    s.phase = "result"; // tra un turno e l'altro: i finti possono entrare e uscire
+    this.crowd();
+    const humans = this.people.length;
     const before = s.special;
     const kinds: Special[] = humans >= 3 ? ["double", "all", "write"] : ["double", "write"];
     s.special = s.twists && s.round >= 1 && before === "none" && Math.random() < 0.3 ? kinds[rnd(kinds.length)] : "none";
@@ -285,8 +351,10 @@ export class Engine {
     else {
       const from = s.players.findIndex((p) => p.id === s.turnOf);
       const ring = s.players.map((_, k) => s.players[(from + 1 + k) % s.players.length]);
-      s.judge = s.turnOf = (ring.find((p) => p.on && !p.bot) ?? s.players[0]).id;
+      s.judge = s.turnOf = (ring.find((p) => p.on && (s.solo || !p.bot)) ?? s.players[0]).id;
     }
+    // Se a giocare restano solo i finti, "Scrivila tu" non ha nessuno che scriva.
+    if (s.special === "write" && this.people.every((p) => p.id === s.judge)) s.special = "none";
     s.players.forEach((p) => {
       p.auto = false;
       p.undo = p.spare = null;
@@ -303,10 +371,13 @@ export class Engine {
     Object.assign(s, { played: {}, order: [], open: [], winner: null, fate: false, tie: false, votes: {}, bets: [], gain: 1, left: this.deck.a.length, phase: "play" });
     s.round++;
     this.deadline = s.seconds ? this.now() + s.seconds * 1000 : 0;
-    s.players.filter((p) => p.bot).forEach((p) => this.random(p));
+    s.players.filter((p) => p.bot && p.id !== s.judge).forEach((p) => this.random(p));
+    this.check(); // da soli, quando si è giudici, gli altri hanno già giocato tutti
   }
   private random(p: Player) {
-    const cards = shuffle(p.hand).slice(0, blanks(QUESTIONS[this.s.question]));
+    const need = blanks(QUESTIONS[this.s.question]);
+    const cards = shuffle(p.hand).slice(0, need);
+    if (cards.length < need) return;
     this.s.played[p.id] = cards;
     p.hand = p.hand.filter((c) => !cards.includes(c));
   }
@@ -315,7 +386,28 @@ export class Engine {
     this.s.open = this.s.special === "all" ? this.s.order.map((_, i) => i) : [];
     this.s.phase = "judge";
     this.deadline = this.now() + JUDGE_MS;
+    this.stepAt = this.now() + 3500;
     this.checkVotes();
+  }
+  /** Quando toccherà al finto che giudica, tra quanti millisecondi. 0 se il giudice è una persona. */
+  auto() {
+    return this.s.phase === "judge" && !this.s.pause && this.find(this.s.judge)?.bot ? Math.max(50, this.stepAt - this.now()) : 0;
+  }
+  /** Il finto che giudica: scopre le carte con calma, se non lo fate prima voi, poi ci pensa su e decide. */
+  private verdict() {
+    const s = this.s;
+    if (this.now() < this.stepAt) return;
+    const next = s.order.findIndex((_, i) => !s.open.includes(i));
+    if (next >= 0) return this.reveal(next);
+    // A caso, ma con un debole per le carte che in passato vi hanno fatto ridere.
+    const taste = s.order.map((id) => 1 + Math.min(3, s.played[id].reduce((n, c) => n + (c < EXTRA ? this.memory.wins[ANSWERS[c].t] ?? 0 : 0), 0)));
+    let x = Math.random() * taste.reduce((a, b) => a + b, 0);
+    this.award(Math.max(0, taste.findIndex((w) => (x -= w) < 0)));
+  }
+  private reveal(i: number) {
+    const s = this.s;
+    if (!s.open.includes(i)) s.open = [...s.open, i];
+    this.stepAt = this.now() + (s.open.length < s.order.length ? 3500 : 2600);
   }
   private checkVotes() {
     const s = this.s;
@@ -354,7 +446,7 @@ export class Engine {
   private check() {
     const s = this.s;
     if (s.phase !== "play") return;
-    const able = s.players.filter((p) => p.id !== s.judge && (p.on || s.played[p.id]));
+    const able = s.players.filter((p) => p.id !== s.judge && (p.bot ? s.played[p.id] : p.on || s.played[p.id]));
     if (able.length && able.every((p) => s.played[p.id])) this.toJudge();
   }
 
@@ -364,6 +456,7 @@ export class Engine {
     if (!p) return;
     const boss = id === s.host;
     const judge = id === s.judge;
+    if (s.pause && !["solo", "bye", "kick", "face"].includes(a.t)) return; // tutto fermo
     switch (a.t) {
       case "set":
         if (!boss || s.phase !== "lobby") return;
@@ -376,6 +469,7 @@ export class Engine {
           s.players = s.players.filter((x) => !x.bot);
           const n = Math.min(a.ghost === true ? 1 : Number(a.ghost) || 0, GHOSTS.length, MAX_PLAYERS - s.players.length);
           GHOSTS.slice(0, n).forEach(([gid, name], i) => s.players.push({ ...this.seat(gid, name, i), bot: true }));
+          s.ghosts = n;
         }
         return;
       case "add": {
@@ -394,9 +488,18 @@ export class Engine {
       case "face":
         if (Number.isInteger(a.face)) p.face = Math.abs(a.face) % 216;
         return;
-      case "start":
-        if (!boss || s.phase !== "lobby" || this.here.length < 3 || this.here.filter((x) => !x.bot).length < 2 || !enoughCards(s)) return;
+      case "start": {
+        if (!boss || s.phase !== "lobby") return;
+        const before = s.players;
         s.players = this.here;
+        s.ghosts ??= s.players.filter((x) => x.bot).length;
+        s.solo = this.people.length < 2;
+        s.pause = null;
+        this.crowd();
+        if (!enoughCards(s)) {
+          s.players = before;
+          return;
+        }
         s.players.forEach((x) => Object.assign(x, { hand: [], score: 0, swap: true, toss: 0, undo: null, spare: null }));
         this.deck = { a: this.answers(), q: this.build(QUESTIONS, "q") };
         s.round = 0;
@@ -405,8 +508,16 @@ export class Engine {
         s.dry = false;
         s.history = [];
         Object.assign(s, { match: Math.random().toString(36).slice(2, 10), texts: [], bad: [], badQ: [], special: "none" });
-        s.turnOf = shuffle(s.players.filter((x) => !x.bot))[0].id;
+        s.turnOf = shuffle(s.players.filter((x) => s.solo || !x.bot))[0].id;
         return this.turn();
+      }
+      case "solo":
+        if (!boss || !s.pause) return;
+        s.solo = true;
+        s.pause = null;
+        if (s.phase === "result") this.deadline = this.now() + RESULT_SECONDS * 1000;
+        else this.turn();
+        return;
       case "play": {
         if (s.phase !== "play" || s.special === "write" || judge || s.played[id] || a.round !== s.round || !isInts(a.cards)) return;
         if (a.cards.length !== blanks(QUESTIONS[s.question]) || new Set(a.cards).size !== a.cards.length) return;
@@ -477,7 +588,9 @@ export class Engine {
         s.left = this.deck.a.length;
         return;
       case "open":
-        if (s.phase !== "judge" || !judge || !s.order[a.i]) return;
+        if (s.phase !== "judge" || !s.order[a.i]) return;
+        // Se giudica un finto le carte le può scoprire chiunque: lui ci mette di più.
+        if (!judge) return void (s.special !== "all" && this.find(s.judge)?.bot && !s.open.includes(a.i) && this.reveal(a.i));
         if (!s.open.includes(a.i)) s.open.push(a.i);
         this.deadline = this.now() + JUDGE_MS; // anche rileggere una risposta è un segno di vita
         return;
@@ -499,6 +612,8 @@ export class Engine {
         if (!boss || s.phase !== "end") return;
         Object.assign(s, { phase: "lobby", bad: [], badQ: [] });
         this.count();
+        // Restano solo i finti chiesti: gli altri rientrano da soli, se servono.
+        s.players = s.players.filter((x) => !x.bot || GHOSTS.findIndex((g) => g[0] === x.id) < (s.ghosts ?? GHOSTS.length));
         s.players.forEach((x) => Object.assign(x, { score: 0, hand: [] }));
         if (a.go) this.act(id, { t: "start" });
         return;
@@ -511,9 +626,12 @@ export class Engine {
       case "bye": {
         if (boss) return;
         const mid = judge && (s.phase === "play" || s.phase === "judge");
-        if (mid) p.on = false;
-        if (mid) this.turn();
+        p.on = false;
+        const alone = this.lonely(p.name);
+        if (mid && !alone) this.turn();
         s.players = s.players.filter((x) => x.id !== id);
+        if (alone) return;
+        if (s.phase === "play") this.crowd();
         this.check();
         this.checkVotes();
       }
@@ -527,7 +645,7 @@ export class Engine {
     const acts = Array.isArray(m.acts) ? m.acts.filter((a) => a && typeof a.q === "number") : [];
     let p = this.find(m.id);
     if (!p) {
-      if (acts.some((a) => a.t === "bye") || this.s.players.length >= MAX_PLAYERS) return;
+      if (m.off || acts.some((a) => a.t === "bye") || this.s.players.length >= MAX_PLAYERS) return;
       const base = String(m.name || "Anonimo").slice(0, 14);
       let name = base;
       for (let k = 2; this.s.players.some((x) => x.name.toLowerCase() === name.toLowerCase()); k++) name = base.slice(0, 12) + " " + k;
@@ -535,8 +653,13 @@ export class Engine {
       this.s.players.push(p);
       if (this.s.phase !== "lobby" && this.s.phase !== "end") this.deal(p);
     }
+    if (m.off) {
+      if (p.on) this.lose(p);
+      return;
+    }
     p.on = true;
     this.seen[m.id] = this.now();
+    if (this.s.pause || this.s.solo) this.lonely();
     for (const a of acts) {
       if (a.q <= (this.last[m.id] ?? 0)) continue;
       this.last[m.id] = a.q;
@@ -549,18 +672,17 @@ export class Engine {
     const s = this.s;
     const t = this.now();
     // App ferma in tasca: il tempo perso non conta, altrimenti risulterebbero tutti assenti.
-    const gap = this.lastTick && t - this.lastTick > 8000 ? t - this.lastTick : 0;
+    const passed = this.lastTick ? t - this.lastTick : 0;
+    const gap = passed > 8000 ? passed : 0;
     this.lastTick = t;
-    if (gap) {
-      for (const k in this.seen) this.seen[k] += gap;
-      if (this.deadline) this.deadline += gap;
-    }
+    if (gap) for (const k in this.seen) this.seen[k] += gap;
+    if (this.deadline && (gap || s.pause)) this.deadline += passed;
     for (const p of s.players) {
       if (p.id === s.host || p.bot || !p.on || t - (this.seen[p.id] ?? 0) < OFFLINE_MS) continue;
-      p.on = false;
-      this.check();
-      this.checkVotes();
+      this.lose(p);
     }
+    if (s.pause) return;
+    if (this.auto()) return this.verdict();
     if (s.phase === "judge" && s.special === "all") return void (t > this.deadline && this.tally());
     if (s.phase === "judge" && (t > this.deadline || !this.find(s.judge)?.on)) {
       s.open = s.order.map((_, i) => i);

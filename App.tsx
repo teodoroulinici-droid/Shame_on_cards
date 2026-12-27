@@ -13,7 +13,7 @@ import { findCode } from "./src/crypto";
 import { Aurora, Logo } from "./src/fx";
 import { HomeScreen } from "./src/home-screen";
 import { WEB } from "./src/screen";
-import { boot, pause, session, setInvite, useSession, wake } from "./src/session";
+import { boot, pause, setInvite, useSession, vanish, wake } from "./src/session";
 import { warmUp } from "./src/sound";
 import { claimTab } from "./src/tab";
 import { TableScreen } from "./src/table-screen";
@@ -46,14 +46,11 @@ export default function App() {
     const sub = AppState.addEventListener("change", (s) => s === "active" && wake());
     if (!WEB) return () => { sub.remove(); link.remove(); };
     const pasted = () => invited(location.href);
-    // Chiudere per sbaglio la scheda di chi tiene la partita la lascerebbe a metà per tutti.
-    const hold = (e: BeforeUnloadEvent) => {
-      const { me, state } = session();
-      if (me.host && state && state.phase !== "lobby" && state.players.some((p) => p.on && !p.bot && p.id !== me.id)) e.preventDefault();
-    };
+    const back = (e: PageTransitionEvent) => e.persisted && wake();
     window.addEventListener("hashchange", pasted);
-    window.addEventListener("beforeunload", hold);
-    return () => { sub.remove(); link.remove(); window.removeEventListener("hashchange", pasted); window.removeEventListener("beforeunload", hold); };
+    window.addEventListener("pagehide", vanish);
+    window.addEventListener("pageshow", back);
+    return () => { sub.remove(); link.remove(); window.removeEventListener("hashchange", pasted); window.removeEventListener("pagehide", vanish); window.removeEventListener("pageshow", back); };
     // solo all'avvio
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

@@ -57,7 +57,15 @@ async function move(p, keys) {
   if (await pick()) {
     await once(p, "mano");
     const two = await has(p, "Scegli 2 carte");
-    if (keys) { await p.keyboard.press("3"); if (two) await p.keyboard.press("4"); await wait(200); await p.keyboard.press("Enter"); }
+    if (keys && (p.giocate ?? 0) % 2) {
+      // Col mouse, prendendo la carta dal basso: è lì che prima scappava da sotto il puntatore.
+      for (const i of two ? [2, 4] : [2]) {
+        const b = await p.getByTestId("card").nth(i).boundingBox();
+        await p.mouse.move(b.x + b.width * 0.4, b.y - 60); await p.mouse.move(b.x + b.width * 0.4, b.y + b.height * 0.93, { steps: 8 }); await wait(200);
+        await p.mouse.down(); await wait(60); await p.mouse.up(); await wait(250);
+      }
+      await button(p, "Gioca").click();
+    } else if (keys) { await p.keyboard.press("3"); if (two) await p.keyboard.press("4"); await wait(200); await p.keyboard.press("Enter"); }
     else { await p.getByTestId("card").nth(0).tap(); if (two) await p.getByTestId("card").nth(1).tap(); await wait(200); await button(p, "Gioca").tap(); }
     await wait(700);
     if (await pick()) throw Error(p.nome + ": la carta non parte");
@@ -125,6 +133,18 @@ try {
   await button(pc, "Si comincia, con due finti").click({ timeout: 60000 });
   await until(async () => { await move(pc, true); if (await pc.getByTestId("own").count()) { await pc.getByTestId("own").fill("boh"); await pc.keyboard.press("Enter"); } if (await has(pc, "Vota questa")) await button(pc, "Vota questa").click(); return guest.st?.r >= 4; }, "quattro turni ospitati dal PC", 300000);
   note("notice", "Partita ospitata dal PC sui server pubblici: 4 turni regolari");
+
+  // L'altro sparisce: pausa, poi avanti con i finti senza bloccarsi.
+  guest.kill("SIGKILL");
+  const gone = Date.now();
+  await pc.getByText("Abbiamo perso Ospite").waitFor({ timeout: 60000 });
+  const after = Math.round((Date.now() - gone) / 1000);
+  await shot(pc, "rimasto-solo");
+  await button(pc, "Vai avanti con i finti").click();
+  const turno = async () => Number(((await pc.getByText(/^Turno \d+/).first().textContent({ timeout: 2000 }).catch(() => "")).match(/\d+/) || [])[0] || 0);
+  const from = await turno();
+  await until(async () => { await move(pc, true); if (await pc.getByTestId("own").count()) { await pc.getByTestId("own").fill("boh"); await pc.keyboard.press("Enter"); } return (await has(pc, "Rivincita")) || (await turno()) >= from + 5; }, "cinque turni con i finti", 240000);
+  note("notice", `PC rimasto da solo: avvisato dopo ${after} s, poi altri 5 turni con i finti senza fermarsi`);
   if (errors.length) throw Error("errori in pagina: " + [...new Set(errors)].slice(0, 4).join(" / "));
 } catch (e) {
   note("error", String(e.message));

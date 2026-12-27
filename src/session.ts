@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useSyncExternalStore } from "react";
 import { ANSWERS, PACKS, QUESTIONS } from "./cards";
-import { Action, Engine, readBits, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
+import { Action, Engine, isGhost, readBits, Hello, isStock, Memory, newMemory, RESULT_SECONDS, Saved, State } from "./engine";
 import { CODE_LENGTH, inviteLink, makeSealSoftly, Seal, secretCode } from "./crypto";
 import { connect, Link } from "./mqtt";
 import { drawQR } from "./qr-code";
@@ -16,8 +16,9 @@ const ROOT = "shame-on-cards-it/v8/";
 /** Regole usate l'ultima volta: la prossima stanza riparte da lì. I mazzi per nome, perché l'ordine può cambiare. */
 type Rules = { packs: string[]; goal: number; seconds: number; twists: boolean; ghosts: number };
 type Me = { id: string; name: string; face: number; code: string; host: boolean };
-/** volume: 0 spento, 1 basso, 2 pieno. */
-export type Prefs = { volume: number; buzz: boolean; voice: boolean };
+/** level: volume da 0 a 10. */
+export type Prefs = { level: number; buzz: boolean; voice: boolean };
+export const LEVEL = 5; // di serie, a metà: i suoni accompagnano, non svegliano i vicini
 /** Il solito tavolo: il codice resta valido, così la prossima serata basta un tocco. Niente carte del gruppo qui dentro. */
 export type Recent = { code: string; names: string[]; rules: Rules };
 export type View = {
@@ -35,7 +36,7 @@ export type View = {
   invite: string; // codice arrivato da un link
 };
 
-let view: View = { booted: false, prefs: { volume: 2, buzz: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", ends: 0, acked: 0, recent: null, tips: 0, toast: "", banned: 0, invite: "" };
+let view: View = { booted: false, prefs: { level: LEVEL, buzz: true, voice: true }, me: { id: "", name: "", face: Math.floor(Math.random() * 216), code: "", host: false }, state: null, notice: "", ends: 0, acked: 0, recent: null, tips: 0, toast: "", banned: 0, invite: "" };
 const subs = new Set<() => void>();
 const set = (patch: Partial<View>) => {
   view = { ...view, ...patch };
@@ -80,6 +81,8 @@ let savedAt = 0;
 let shoutAt = 0;
 let echo = { t: 0, at: 0 }; // ultima ora letta da chi ospita, e quando
 let rules: Rules | null = null;
+let probe = { t: 0, at: 0 }; // tavolo trovato aperto al rientro: si aspetta che dia segni di vita
+let autoTimer: ReturnType<typeof setTimeout> | undefined; // prossimo gesto del finto che giudica
 let looking = false; // sto guardando se al solito tavolo c'è già qualcuno: prima di parlare si ascolta
 let nextCode = ""; // codice della prossima stanza, già pronto: crearla è istantaneo
 let seen = { a: new Set<number>(), q: new Set<number>(), match: "" };
@@ -92,8 +95,9 @@ const EMPTY = new Uint8Array(0);
 let seal: Seal | null = null;
 const topic = (kind: Kind) => ROOT + (seal?.channel ?? "") + "/" + kind;
 /** Unica uscita verso la rete: tutto passa di qui e parte cifrato. */
+let closing = false; // la pagina si sta chiudendo: dopo l'addio non si dice più niente
 function post(kind: Kind, data: unknown, retain = false) {
-  if (!seal) return;
+  if (!seal || closing) return;
   const box = seal.lock(kind, JSON.stringify(data));
   links.forEach((l) => l.publish(topic(kind), box, retain));
 }
@@ -137,6 +141,7 @@ function learn(s: State) {
     dirty = true;
   }
   for (const h of s.history.slice(memory.n)) {
+    if (isGhost(h.judge)) continue; // un finto sceglie a caso: non insegna niente
     for (const c of h.cards.filter(isStock)) memory.wins[ANSWERS[c].t] = (memory.wins[ANSWERS[c].t] ?? 0) + 1;
     dirty = true;
   }
@@ -171,7 +176,20 @@ function alive(m: any) {
   return Math.abs(now - m.t) < 120000 || (t > 0 && m.t > t && Math.abs(m.t - t - (now - at)) < 3000);
 }
 const humans = (s: State) => s.players.filter((p) => !p.bot);
-const rulesOf = ({ packs, goal, seconds, twists, players }: State): Rules => ({ packs: packs.map((i) => PACKS[i]?.name), goal, seconds, twists, ghosts: players.filter((p) => p.bot).length });
+const rulesOf = ({ packs, goal, seconds, twists, ghosts, players }: State): Rules => ({ packs: packs.map((i) => PACKS[i]?.name), goal, seconds, twists, ghosts: ghosts ?? players.filter((p) => p.bot).length });
+/** Chi va e chi viene, in una riga: così si capisce subito chi manca. */
+function announce(old: State, s: State) {
+  if (old.match !== s.match || s.phase === "lobby" || s.pause) return;
+  const bots = (x: State) => x.players.length - humans(x).length;
+  if (bots(s) > bots(old)) toast(s.solo ? "Entrano i finti. A giudicare si fa a turno, anche loro." : "Siete rimasti in due: entrano i finti a fare numero.");
+  for (const p of humans(s)) {
+    const before = old.players.find((x) => x.id === p.id);
+    if (p.id === view.me.id || (before && before.on === p.on)) continue;
+    toast(!before ? `${p.name} entra in partita.` : p.on ? `Rieccoci: ${p.name} è di nuovo qui.` : `${p.name} non risponde più. Se torna, ritrova posto e punti.`);
+  }
+  const left = humans(old).find((p) => p.id !== view.me.id && !s.players.some((x) => x.id === p.id));
+  if (left) toast(`${left.name} ha lasciato il tavolo.`);
+}
 /** Tiene a mente il tavolo, per poterci tornare un'altra sera. */
 function remember(s: State) {
   const t = Date.now();
@@ -186,6 +204,7 @@ function remember(s: State) {
 function show(s: State, ms?: number) {
   const old = view.state;
   if (old && old.host !== s.host && old.match === s.match) toast(s.host === view.me.id ? "Adesso la partita la tieni tu: non chiudere il gioco." : `Adesso la partita la tiene ${whoIs(s, s.host)}.`);
+  else if (old) announce(old, s);
   learn(s);
   const fresh = !old || old.host !== s.host || old.round !== s.round || old.phase !== s.phase;
   // I telefoni con versioni vecchie non mandano il tempo rimasto: allora si parte dal totale.
@@ -213,8 +232,15 @@ function pushHello() {
   helloAt = Date.now();
   post("acts", { id, dev, name, face, acts: outbox, at: sentAt, born: view.state.born } satisfies Hello & { at: number; born?: number });
 }
+/** Se giudica un finto, il prossimo gesto ha un suo orario: non si aspetta il battito. */
+function plan() {
+  clearTimeout(autoTimer);
+  const ms = engine?.auto();
+  if (ms) autoTimer = setTimeout(() => { engine?.tick(); sync(); }, ms + 15);
+}
 function sync() {
   if (!engine || looking) return false;
+  plan();
   const json = JSON.stringify(engine.s);
   if (json === lastJson) return false;
   lastJson = json;
@@ -332,6 +358,14 @@ function rival(m: any) {
   if (!engine || !Array.isArray(m?.s?.players) || typeof m.s.term !== "number" || typeof m.v !== "number") return;
   const [a, b]: State[] = [m.s, engine.s];
   if (a.host === b.host && a.term === b.term && age(a) === age(b)) return;
+  if (looking && typeof m.t === "number" && m.t <= probe.t) return; // la stessa voce dall'altro server
+  if (looking && typeof m.t === "number" && !probe.t) {
+    // Un tavolo c'è, ma può essere il fantasma di quello appena chiuso. Si saluta: se è vivo risponde subito.
+    probe = { t: m.t, at: Date.now() };
+    const { id, name, face } = view.me;
+    sentAt = Math.max(Date.now(), sentAt + 1);
+    return post("acts", { id, dev, name, face, acts: [], at: sentAt, born: a.born });
+  }
   const lone = (s: State) => s.phase === "lobby" && humans(s).length < 2;
   // A un tavolo morto non si cede mai. Tra due appena aperti resta il primo, tra due avviati il più recente.
   const yields = alive(m) && (lone(a) !== lone(b) ? lone(b) : lone(b) && age(a) !== age(b) ? age(a) < age(b) : stronger(a, b));
@@ -371,6 +405,8 @@ function takeOver() {
 function open() {
   const settle = () => {
     if (!looking) return;
+    const wait = probe.t ? probe.at + 3200 - Date.now() : 0;
+    if (wait > 0) return void setTimeout(settle, wait);
     looking = false;
     sync();
   };
@@ -419,10 +455,13 @@ function pulse() {
   // Chi ospita tace, ma i server rispondono: tocca a uno di noi, in ordine di tavolo.
   const s = view.state;
   if (s && heardAt && upSince && s.phase !== "lobby") {
-    const rank = s.players.filter((p) => p.on && !p.bot && p.id !== s.host).findIndex((p) => p.id === view.me.id);
-    const patience = s.phase === "end" ? 60000 : 25000;
+    const line = s.players.filter((p) => (p.on || p.id === view.me.id) && !p.bot && p.id !== s.host);
+    const rank = line.findIndex((p) => p.id === view.me.id);
+    const patience = s.phase === "end" ? 60000 : line.length > 1 ? 25000 : 18000; // in due non c'è da mettersi d'accordo con nessuno
     if (rank >= 0 && t - upSince > patience && t - heardAt > patience + rank * 8000) return takeOver();
   }
+  // Al solito tavolo e mai fatto sedere: era un tavolo morto. Codice e regole le ho, lo riapro io.
+  if (s && upSince && !seated(s) && view.recent?.code === view.me.code && t - Math.max(heardAt, joinedAt) > 12000) return reopen();
   if (cut && (!heardAt || t - heardAt > 9000)) set({ notice: offline() });
   else if (!heardAt && t - joinedAt > 12000)
     set({ notice: "Non trovo la stanza. Controlla il codice, che chi l'ha creata abbia il gioco aperto e che abbiate tutti l'ultima versione." });
@@ -432,14 +471,14 @@ function pulse() {
 
 export async function boot() {
   const [me, prefs, mem, phone, recent, at, tips, old] = await Promise.all([
-    load<Me>("me"), load<Partial<Prefs> & { sound?: boolean }>("prefs"), load<Partial<Memory>>("used"), load<string>("dev"), load<Recent>("recent"), load<number>("at"), load<number>("tips"), load<Rules>("rules"),
+    load<Me>("me"), load<Partial<Prefs> & { volume?: number }>("prefs"), load<Partial<Memory>>("used"), load<string>("dev"), load<Recent>("recent"), load<number>("at"), load<number>("tips"), load<Rules>("rules"),
   ]);
   dev = phone ?? letters(12);
   if (!phone) keep("dev", dev);
   memory = { ...newMemory(), ...mem };
   rules = old;
   set({ banned: memory.ban.length, recent, tips: tips ?? 0 });
-  if (prefs) set({ prefs: { volume: prefs.volume ?? (prefs.sound === false ? 0 : 2), buzz: prefs.buzz ?? true, voice: prefs.voice ?? true } });
+  if (prefs) set({ prefs: { level: prefs.level ?? [0, 3, LEVEL][prefs.volume ?? 2] ?? LEVEL, buzz: prefs.buzz ?? true, voice: prefs.voice ?? true } });
   keep("extra", null); // le versioni vecchie conservavano le carte del gruppo
   // I codici corti delle vecchie versioni non erano cifrati: si riparte da zero.
   // Dopo un paio d'ore non si riprende la partita di ieri: si riparte da casa, con il tavolo a portata di tocco.
@@ -480,6 +519,7 @@ async function enter(code: string, host: boolean, resume?: Me, fixed?: Rules) {
   acks = {};
   helloAt = 0;
   looking = !!fixed;
+  probe = { t: 0, at: 0 };
   echo = { t: 0, at: 0 };
   seen = { a: new Set(), q: new Set(), match: "" };
   if (host) {
@@ -494,6 +534,16 @@ async function enter(code: string, host: boolean, resume?: Me, fixed?: Rules) {
   if (view.me.id !== me.id) return; // nel frattempo è uscito
   seal = made;
   open();
+  sync();
+}
+function reopen() {
+  engine = new Engine(view.me.code, { ...view.me, dev }, memory);
+  usual(view.recent?.rules ?? null, true);
+  outbox = [];
+  newest = {};
+  const me = { ...view.me, host: true };
+  keep("me", me);
+  set({ me, notice: "", acked: Number.MAX_SAFE_INTEGER });
   sync();
 }
 /** Rimette le regole dell'ultima volta. I giocatori finti solo al solito tavolo, dove si sa quanti si è. */
@@ -589,6 +639,29 @@ export function passAndLeave() {
   engine = null;
   leave(true);
 }
+/**
+ * La pagina si chiude o si ricarica. Chi ospita passa la mano ma si tiene il posto, gli altri avvisano:
+ * così nessuno resta ad aspettare un fantasma, e chi stava solo ricaricando ritrova le sue carte.
+ */
+export function vanish() {
+  if (!view.me.code || !view.state) return;
+  if (!engine) {
+    const { id, name, face } = view.me;
+    sentAt = Math.max(Date.now(), sentAt + 1);
+    post("acts", { id, dev, name, face, acts: outbox, at: sentAt, born: view.state.born, off: true });
+    closing = true;
+    return;
+  }
+  if (!engine.handOver(true)) return; // con i soli finti la partita resta salvata qui
+  v = Math.max(v + 1, Date.now());
+  post("state", { v, t: Date.now(), ms: engine.remaining(), s: engine.s, last: engine.last, dealt: engine.dealt() }, true);
+  closing = true;
+  engine = null;
+  const me = { ...view.me, host: false };
+  keep("me", me);
+  keep("game", null);
+  set({ me });
+}
 export function leave(quiet = false) {
   if (engine) post("state", { closed: true, term: engine.s.term, born: engine.s.born });
   if (engine) wipe();
@@ -596,6 +669,7 @@ export function leave(quiet = false) {
   links.forEach((l) => l.close());
   links = [];
   clearInterval(timer);
+  clearTimeout(autoTimer);
   engine = null;
   looking = false;
   seal = null;
@@ -610,8 +684,12 @@ export function pause() {
   links.forEach((l) => l.close());
   links = [];
   clearInterval(timer);
+  clearTimeout(autoTimer);
   engine = null;
   seal = null;
   set({ booted: false, state: null, notice: "", me: { ...view.me, code: "" } });
 }
-export const wake = () => links.forEach((l) => l.wake());
+export const wake = () => {
+  closing = false;
+  links.forEach((l) => l.wake());
+};

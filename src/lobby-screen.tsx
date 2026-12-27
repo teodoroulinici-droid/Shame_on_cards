@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, Switch, TextInput, View } from "react-native";
 import { Avatar } from "./avatar";
 import { PACKS } from "./cards";
-import { enoughCards, MAX_EXTRA, MAX_PLAYERS, State } from "./engine";
+import { enoughCards, MAX_EXTRA, MAX_PLAYERS, State, wanted } from "./engine";
 import { inviteLink, showCode } from "./crypto";
 import { QR } from "./qr";
 import { useScreen } from "./screen";
@@ -48,6 +48,7 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
   // Chi apre una stanza nuova vede prima il QR; se ci si conosce già, prima chi è arrivato. Si decide all'ingresso, così niente si sposta mentre qualcuno inquadra.
   const [crew] = useState(() => !host || !alone || recent?.code === s.code);
   const ghosts = s.players.filter((p) => p.bot).length;
+  const people = s.players.length - ghosts;
   const toggle = (i: number, on: boolean) => {
     const packs = on ? [...s.packs, i].sort() : s.packs.filter((p) => p !== i);
     if (packs.length) send({ t: "set", packs });
@@ -128,7 +129,7 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
       <Toggle title="Turni speciali" note="Ogni tanto cambia una regola: il punto vale doppio, giudicate tutti insieme, o la risposta la inventate voi." on={s.twists} locked={!host} onChange={(on) => send({ t: "set", twists: on })} />
       <View style={{ borderTopWidth: 1, borderColor: C.line, paddingTop: 10, gap: 8 }}>
         <T kind="bold">Giocatori finti{host ? "" : ": " + (ghosts || "nessuno")}</T>
-        <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>Il Caso, la Sfiga e il Karma buttano giù carte a occhi chiusi. Se vincono, fatevi due domande. In due servono: con più risposte in tavola non si capisce subito di chi è.</T>
+        <T style={{ fontSize: 14, lineHeight: 19, color: C.dim }}>Il Caso, la Sfiga e il Karma buttano giù carte a occhi chiusi. Se vincono, fatevi due domande. In due, se scegli zero, ne entra comunque un paio. Se non viene nessuno, giochi contro tutti e tre e a turno giudicano anche loro.</T>
         {host ? <Choice values={[0, 1, 2, 3]} value={ghosts} name={(n) => (n ? String(n) : "Zero")} onPick={(ghost) => send({ t: "set", ghost })} /> : null}
       </View>
       {host && banned ? (
@@ -137,7 +138,7 @@ export function Lobby({ s, host, meId, face }: { s: State; host: boolean; meId: 
           <Button label="Riammettile tutte" onPress={forgive} />
         </View>
       ) : null}
-      {enoughCards(s) ? null : <Note>Troppo poche carte per tutti: aggiungi un mazzo o abbassa i punti.</Note>}
+      {enoughCards(s, people + wanted(people, ghosts)) ? null : <Note>Troppo poche carte per tutti: aggiungi un mazzo o abbassa i punti.</Note>}
     </Panel>
   );
   if (wide)

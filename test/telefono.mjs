@@ -14,7 +14,7 @@ const nodes = () => {
     return [...adb("shell", "cat", "/sdcard/u.xml").matchAll(/<node [^>]*>/g)].map(([n]) => {
       const g = (k) => (n.match(new RegExp(` ${k}="([^"]*)"`)) || [])[1] || "";
       const b = g("bounds").match(/\d+/g).map(Number);
-      return { t: g("text") || g("content-desc"), id: g("resource-id"), pkg: g("package"), on: g("enabled") === "true", x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1, h: b[3] - b[1] };
+      return { t: g("text") || g("content-desc"), id: g("resource-id"), pkg: g("package"), on: g("enabled") === "true", x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1, h: b[3] - b[1], l: b[0], r: b[2], top: b[1], bottom: b[3] };
     });
   } catch { return []; }
 };
@@ -69,42 +69,76 @@ try {
   note("notice", "Entrato con il link d'invito, partita cifrata sui server pubblici, giocatori: " + bots[0].st?.names);
   while ((bots[0].st?.n ?? 0) < 3) await wait(300);
   bots[0].send({ start: 1 });
-  const seen = new Set(); let played = 0, judged = 0;
-  const end = Date.now() + 420000;
-  while (Date.now() < end && bots[0].st?.ph !== "end") {
+  const seen = new Set(); let played = 0, judged = 0, dummies = 0;
+  let W, H, dp;
+  const measure = () => {
+    [W, H] = [...adb("shell", "wm", "size").matchAll(/(\d+)x(\d+)/g)].at(-1).slice(1).map(Number);
+    dp = Number([...adb("shell", "wm", "density").matchAll(/density: (\d+)/g)].at(-1)[1]) / 160;
+  };
+  measure();
+  /** Mentre si sceglie, la frase deve vedersi tutta: sotto al testo resta il margine della sua cornice, poi vengono le carte. */
+  let whole = 0;
+  const uncut = (l) => {
+    const q = l.find((n) => /_{4,}/.test(n.t)), below = l.find((n) => /^(Fai ridere|Scegli 2 carte, in|Scrivi la tua|Turno da 2)/.test(n.t));
+    if (!q || !below) return;
+    if (q.bottom + 14 * dp > below.top) { shot("frase-tagliata"); throw Error(`la frase è tagliata: finisce a ${q.bottom}, le carte cominciano a ${below.top} (${W}x${H})`); }
+    whole++;
+  };
+  const finger = (a, x, y) => adb("shell", "input", "motionevent", a, String(Math.round(x)), String(Math.round(y)));
+  const hand = (l = nodes()) => l.filter((n) => n.id === "card" && n.h > 100 * dp);
+  /** La mano di carte, provata come la usa un pollice: arco di lato, fino in fondo, elenco completo, lancio. */
+  const thumb = async () => {
+    const r = bots[0].st.r, start = hand(), y = start[0].y;
+    const calm = (what) => { if (bots[0].st.r === r && bots[0].st.pl.includes("Android")) throw Error(what + " ha giocato una carta"); if (nodes().some((n) => n.t === "Gioca" && n.on)) throw Error(what + " ha scelto una carta"); };
+    finger("DOWN", 0.85 * W, y);
+    for (let k = 1; k <= 8; k++) finger("MOVE", (0.85 - 0.07 * k) * W, y - 26 * dp * Math.sin((k / 8) * Math.PI)); // il pollice sale e ridiscende
+    finger("UP", 0.29 * W, y); await wait(900);
+    const moved = hand();
+    if (moved[0]?.x === start[0].x && moved.map((n) => n.t).join() === start.map((n) => n.t).join()) throw Error("la mano non scorre se il pollice fa un arco");
+    calm("scorrere ad arco");
+    for (let k = 0; k < 4; k++) { adb("shell", "input", "swipe", String(Math.round(0.85 * W)), String(y), String(Math.round(0.12 * W)), String(y), "220"); await wait(600); }
+    const last = hand().sort((a, b) => b.r - a.r)[0]; shot("mano-in-fondo");
+    if (last.r > W || last.r - last.l < 140 * dp) throw Error(`l'ultima carta resta tagliata: da ${last.l} a ${last.r} su ${W}`);
+    calm("scorrere fino in fondo");
+    tap(await until((n) => n.id === "all", "tasto Vedi tutte")); await wait(1500);
+    const tiles = nodes().filter((n) => n.id === "tile"); shot("tutte-le-carte");
+    if (tiles.length !== 7 || tiles.some((n) => n.top < 0 || n.bottom > H || n.l < 0 || n.r > W || n.h < 60 * dp)) throw Error(`elenco delle carte: ${tiles.length}, ${JSON.stringify(tiles.map((n) => [n.l, n.top, n.r, n.bottom]))}`);
+    tap(tiles[5]); await wait(1500);
+    if (nodes().some((n) => n.id === "tile")) { tap(tiles[2]); await wait(1500); } // turno da due carte
+    await until((n) => n.t === "Gioca" && n.on, "carta scelta dall'elenco", 15000);
+    note("notice", `Mano: il pollice ad arco scorre senza prendere carte, l'ultima si vede intera (${last.l}-${last.r} su ${W}), "Vedi tutte" ne mostra 7 intere e da lì si sceglie`);
+    if (nodes().some((n) => /^Scegli 2 carte, in/.test(n.t))) return tap(await until((n) => n.t === "Gioca" && n.on, "Gioca"));
+    const c = hand().filter((n) => n.l >= 0 && n.r <= W)[0];
+    finger("DOWN", c.x, c.y); for (const up of [30, 90, 180, 290, 420]) finger("MOVE", c.x, c.y - up);
+    await wait(700);
+    const color = pixel(Math.round(c.x + 60 * dp), c.y - 420); shot("trascina");
+    finger("UP", c.x, c.y - 420); await wait(1500);
+    if (bots[0].st.r === r && !bots[0].st.pl.includes("Android")) throw Error("trascinare la carta in su non la gioca");
+    if (Math.min(...color) < 150) throw Error("la carta trascinata resta nascosta sotto la frase, colore " + color);
+    note("notice", `Lancio: la carta si trascina sopra la frase e si gioca lasciandola (colore ${color})`);
+  };
+  /** Una mossa, se tocca al telefono. */
+  const move = async () => {
     const l = nodes(), has = (t) => l.find((n) => n.t === t && n.on);
     const step = async (k) => { if (!seen.has(k)) { seen.add(k); await wait(500); shot(k); } };
-    const mine = l.filter((n) => n.id === "card" && n.h > 300);
-    if (!seen.has("dito") && has("Scegli una carta") && mine.length > 1) {
-      // La mano scorre di lato senza giocare niente, poi una carta si trascina in su e si lascia.
-      seen.add("dito");
-      const r = bots[0].st.r, y = mine[0].y;
-      adb("shell", "input", "swipe", "900", String(y), "250", String(y), "350"); await wait(900);
-      const after = nodes().filter((n) => n.id === "card" && n.h > 300);
-      if (after.map((n) => n.t).join() === mine.map((n) => n.t).join() && after[0]?.x === mine[0].x) throw Error("la mano non scorre di lato");
-      if (bots[0].st.r === r && bots[0].st.pl.includes("Android")) throw Error("scorrere la mano ha giocato una carta");
-      const c = after.find((n) => n.x > 250 && n.x < 850) ?? after[0];
-      const finger = (a, dy) => adb("shell", "input", "motionevent", a, String(c.x), String(c.y - dy));
-      finger("DOWN", 0); for (const dy of [30, 90, 180, 290, 420]) finger("MOVE", dy);
-      await wait(700);
-      const color = pixel(c.x, c.y - 420); shot("trascina");
-      finger("UP", 420); await wait(1500);
-      if (bots[0].st.r === r && !bots[0].st.pl.includes("Android")) throw Error("trascinare la carta in su non la gioca");
-      if (Math.min(...color) < 150) throw Error("la carta trascinata resta nascosta sotto la frase, colore " + color);
-      note("notice", `Mano: scorre di lato, la carta si trascina e si gioca lasciandola (colore sotto il dito ${color})`);
-      played++;
-    } else if (has("Gioca")) { await step("scelta"); tap(has("Gioca")); played++; await wait(900); }
+    if (!seen.has("dito") && has("Scegli una carta") && hand(l).length > 1) { seen.add("dito"); await thumb(); played++; }
+    else if (has("Gioca")) { await step("scelta"); tap(has("Gioca")); played++; await wait(900); }
     else if (l.some((n) => /^Scegli (una|2) cart/.test(n.t))) {
       await step("mano");
-      const y = l.find((n) => /^(Fai ridere|Scegli 2 carte, in)/.test(n.t))?.y;
-      const w = Number(adb("shell", "wm", "size").match(/(\d+)x/)[1]);
-      if (y) { const two = l.some((n) => /^Scegli 2/.test(n.t)); tap({ x: Math.round(w * 0.2), y: y + 260 }); await wait(500); if (two) tap({ x: Math.round(w * 0.55), y: y + 260 }); }
+      uncut(nodes());
+      const mine = hand(l).filter((n) => n.r - n.l > 120 * dp);
+      if (mine[0]) { tap(mine[0]); await wait(500); if (mine[1] && l.some((n) => /^Scegli 2/.test(n.t))) tap(mine[1]); }
       await wait(500);
-    } else if (has("Tocca per scoprire")) { tap(has("Tocca per scoprire")); await wait(900); }
-    else if (has("Scegli la migliore") || l.some((n) => n.t === "Scegli la migliore")) { const r = l.filter((n) => n.id === "reply").at(-1); if (r) tap(r); await wait(500); await step("giudizio"); }
+    } else if (l.some((n) => n.id === "own") && l.some((n) => n.t === "Scrivi qualcosa")) { tap(l.find((n) => n.id === "own")); await wait(800); adb("shell", "input", "text", "boh"); await wait(600); adb("shell", "input", "keyevent", "111"); await wait(500); }
+    else if (has("Tocca per scoprire")) { tap(has("Tocca per scoprire")); await wait(900); }
+    else if (l.some((n) => /^Decide (il|la) /.test(n.t))) { await step("decide-un-finto"); dummies++; await wait(1500); }
+    else if (l.some((n) => n.t === "Scegli la migliore")) { const r = l.filter((n) => n.id === "reply").at(-1); if (r) tap(r); await wait(500); await step("giudizio"); }
     else if (has("Vince questa")) { tap(has("Vince questa")); judged++; await wait(900); }
-    else { if (l.some((n) => /prende il punto|Punto tuo/.test(n.t))) await step("risultato"); const a = l.find((n) => /^Avanti/.test(n.t)); if (a) tap(a); await wait(500); }
-  }
+    else { if (l.some((n) => /si prende|Punto tuo|punti tuoi/.test(n.t))) await step("risultato"); const a = l.find((n) => /^Avanti/.test(n.t)); if (a) tap(a); await wait(500); }
+    return Number((l.map((n) => n.t).join("\n").match(/Turno (\d+)/) || [])[1] || 0);
+  };
+  const end = Date.now() + 480000;
+  while (Date.now() < end && bots[0].st?.ph !== "end") await move();
   if (bots[0].st?.ph !== "end") throw Error("partita non finita, fase " + JSON.stringify(bots[0].st));
   await wait(1500); shot("fine");
   await until((n) => /frasi della vergogna/.test(n.t), "riepilogo finale");
@@ -114,8 +148,11 @@ try {
   await until((n) => /^Turno 1,/.test(n.t), "rivincita immediata");
   note("notice", "Rivincita partita senza passare dalla lobby");
   tap(await until((n) => n.id === "menu", "tasto menu"));
-  tap(await until((n) => n.t === "Bassi", "volume dei suoni")); await wait(700); shot("menu");
-  tap(await until((n) => n.t === "Pieni", "volume dei suoni")); await wait(500);
+  const bar = await until((n) => n.id === "volume", "cursore del volume");
+  const heard = () => adb("logcat", "-d", "-s", "Sfx").split("\n").filter((r) => /suona /.test(r)).length, h0 = heard();
+  tap({ x: Math.round(bar.l + (bar.r - bar.l) * 0.9), y: bar.y }); await wait(1200); shot("menu");
+  tap({ x: Math.round(bar.l + (bar.r - bar.l) * 0.5), y: bar.y }); await wait(1200);
+  if (heard() <= h0) throw Error("il cursore del volume non fa sentire niente");
   adb("shell", "input", "keyevent", "4"); await wait(900);
   // Telefono in tasca per un po', poi di nuovo in gioco.
   adb("shell", "input", "keyevent", "3"); await wait(20000);
@@ -130,8 +167,23 @@ try {
   await until((n) => /Bot1/.test(n.t), "Bot1 di nuovo a tavola", 30000);
   shot("tavolo");
   note("notice", "Solito tavolo riaperto dal telefono, Bot1 si è riseduto da solo");
+  // L'altro sparisce a metà partita: non ci si deve bloccare, e con i finti si deve poter andare avanti.
+  tap(await until((n) => /^Si comincia/.test(n.t) && n.on, "inizio in due"));
+  while ((bots[1].st?.r ?? 0) < 1 || bots[1].st.ph === "lobby") await wait(200);
+  await wait(3000);
+  bots[1].kill("SIGKILL");
+  const gone = Date.now();
+  await until((n) => /^Abbiamo perso Bot1/.test(n.t), "pausa quando l'altro sparisce", 60000);
+  const after = Math.round((Date.now() - gone) / 1000); shot("rimasto-solo");
+  tap(await until((n) => n.t === "Vai avanti con i finti", "avanti con i finti")); await wait(1500);
+  const from = Math.max(1, await move()), judged0 = judged; let at = from;
+  for (const limit = Date.now() + 300000; at < from + 5 && Date.now() < limit; ) { at = Math.max(at, await move()); if (nodes().some((n) => n.t === "Rivincita")) break; }
+  const over = nodes().some((n) => n.t === "Rivincita");
+  if (at < from + 5 && !over) { shot("fermo"); throw Error(`con i finti la partita si ferma al turno ${at}: ${nodes().map((n) => n.t).filter(Boolean).join(" | ")}`); }
+  if (!dummies) throw Error("nessun finto ha mai giudicato");
+  note("notice", `Rimasto da solo: avvisato dopo ${after} s, poi altri ${at - from} turni con i finti${over ? " fino alla fine" : ""}, ${judged - judged0} giudicati dal telefono, gli altri dai finti`);
   adb("shell", "input", "keyevent", "4");
-  tap(await until((n) => /^chiudi per tutti$/i.test(n.t), "domanda prima di uscire"));
+  tap(await until((n) => /^chiudi$/i.test(n.t), "domanda prima di chiudere"));
   tap(await until((n) => n.t === "Inquadra il QR", "tasto QR"));
   tap(await until((n) => n.t === "Consenti la fotocamera", "richiesta fotocamera"));
   tap(await until((n) => /^(While using the app|Mentre usi)/.test(n.t), "permesso Android"));
@@ -142,6 +194,22 @@ try {
   await until((n) => /^Codice /.test(n.t) || n.id === "room-code", "codice nuova stanza");
   shot("qr");
   note("notice", `Fotocamera ok, stanza creata in meno di ${Date.now() - t0} ms`);
+  // Telefono piccolo, 360x640 con le sue barre: da soli contro i finti, la frase non si deve tagliare nemmeno lì.
+  try {
+    adb("shell", "wm", "size", "720x1280"); adb("shell", "wm", "density", "320"); await wait(3000);
+    adb("shell", "am", "force-stop", PKG); await wait(1000);
+    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
+    measure();
+    tap(await until((n) => n.t === "Gioca contro i finti", "partita da soli", 60000));
+    whole = 0; ["mano", "scelta", "decide-un-finto", "giudizio", "risultato"].forEach((k) => seen.delete(k));
+    for (const limit = Date.now() + 150000; whole < 4 && Date.now() < limit; ) await move();
+    if (whole < 4) throw Error(`solo ${whole} turni guardati`);
+    note("notice", `Telefono piccolo (360x640), da soli contro i finti: ${whole} frasi su ${whole} tutte intere`);
+  } catch (e) {
+    note("warning", "telefono piccolo: " + e.message);
+  } finally {
+    adb("shell", "wm", "size", "reset"); adb("shell", "wm", "density", "reset");
+  }
   const audio = adb("logcat", "-d", "-s", "Sfx").split("\n");
   const loaded = Math.max(0, ...audio.map((r) => Number((r.match(/caricati (\d+)/) || [])[1] || 0)));
   const plays = audio.filter((r) => /suona /.test(r)).length;

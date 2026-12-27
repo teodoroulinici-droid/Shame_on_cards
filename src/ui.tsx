@@ -1,5 +1,5 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { ReactNode, useEffect, useRef } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Pressable, StyleProp, StyleSheet, Text, TextStyle, View, ViewStyle } from "react-native";
 import { Card } from "./cards";
 import { Holo, Logo } from "./fx";
@@ -45,6 +45,7 @@ export const Note = ({ children }: { children: ReactNode }) => (
   <View accessibilityLiveRegion="polite" style={s.note}><T kind="mid">{children}</T></View>
 );
 
+const lines = (font: number, tight?: boolean) => ({ fontSize: font, lineHeight: Math.round(font * (tight ? 1.34 : 1.38)) });
 /** Carta con la frase, dentro la cornice olografica. */
 export function QuestionCard({ children, height = 250, width = 290, font = 21, tight }: { children: ReactNode; height?: number; width?: number; font?: number; tight?: boolean }) {
   return (
@@ -52,10 +53,39 @@ export function QuestionCard({ children, height = 250, width = 290, font = 21, t
       <Holo width={tight ? 6 : 8}>
         <View style={[s.question, { minHeight: height }, tight ? { padding: 14 } : null]}>
           <LinearGradient pointerEvents="none" colors={["#1D1A2B", "#0D0D12"]} style={[StyleSheet.absoluteFill, { borderRadius: 16 }]} />
-          <T kind="bold" style={{ fontSize: font, lineHeight: Math.round(font * (tight ? 1.34 : 1.38)) }}>{children}</T>
+          <T kind="bold" style={lines(font, tight)}>{children}</T>
           {tight ? null : <View><Logo size={26} /></View>}
         </View>
       </Holo>
+    </View>
+  );
+}
+
+export type Fit = { font: number; width: number; tight?: boolean };
+const EDGE = { loose: 28, tight: 20 }; // cornice più margine, per lato
+const FOOT = 42; // faccina in fondo alla carta e il suo spazio
+/**
+ * Carta che sta sempre tutta nello schermo. Prova di nascosto ogni misura con la frase più lunga che può venirne fuori (worst)
+ * e usa la prima che entra in "room": così non si taglia niente, e il testo non cambia misura mentre si scelgono le carte.
+ */
+export function FitCard({ children, worst, room, height, sizes }: { children: ReactNode; worst: string; room: number; height: number; sizes: Fit[] }) {
+  const [tall, setTall] = useState<number[]>([]);
+  const needs = (i: number) => tall[i] + (sizes[i].tight ? EDGE.tight * 2 : EDGE.loose * 2 + FOOT);
+  const known = room > 0 && sizes.every((_, i) => tall[i] > 0);
+  const fits = known ? sizes.findIndex((_, i) => needs(i) <= room) : 0;
+  const size = sizes[fits < 0 ? sizes.length - 1 : fits];
+  return (
+    <View style={{ width: "100%", alignSelf: "center" }}>
+      <View aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden pointerEvents="none" style={{ height: 0, overflow: "hidden", alignItems: "center" }}>
+        {sizes.map((z, i) => (
+          <View key={i} style={{ width: "100%", maxWidth: z.width, paddingHorizontal: z.tight ? EDGE.tight : EDGE.loose }}>
+            <View onLayout={(e) => { const h = Math.ceil(e.nativeEvent.layout.height); setTall((t) => { if (t[i] === h) return t; const n = [...t]; n[i] = h; return n; }); }}>
+              <T kind="bold" style={lines(z.font, z.tight)}>{worst}</T>
+            </View>
+          </View>
+        ))}
+      </View>
+      <QuestionCard {...size} height={Math.max(0, Math.min(height, known ? room - (size.tight ? 12 : 16) : height))}>{children}</QuestionCard>
     </View>
   );
 }

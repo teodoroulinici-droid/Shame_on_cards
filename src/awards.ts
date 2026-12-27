@@ -14,7 +14,7 @@ export function awards(s: State): Award[] {
   for (const h of s.history) {
     h.lost.forEach((id) => { add(lost, id); if (isGhost(h.id)) add(ghost, id); if (h.bets.includes(id)) add(bet, id); });
     if (h.bets.includes(h.id)) add(won, h.id);
-    if (h.judge) add(pet, h.id + "|" + h.judge);
+    if (h.judge && !isGhost(h.judge)) add(pet, h.id + "|" + h.judge); // un dado non ha preferiti
   }
   const a = top(lost, 3);
   if (a) out.push({ title: "Il più ignorato", who: name(a[0])!, why: `${a[1]} risposte finite nel nulla` });

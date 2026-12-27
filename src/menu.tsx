@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { ComponentRef, useRef, useState } from "react";
+import { Modal, PanResponder, Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { askFirst } from "./ask-first";
 import { showCode } from "./crypto";
@@ -52,6 +52,7 @@ const HELP: [string, string][] = [
   ["Cambia mano", "Una volta a partita: butti tutto e ne peschi sette nuove."],
   ["Scommetti", "Se hai almeno un punto puoi puntarlo. Se vinci ne prendi uno in più, se perdi lo saluti."],
   ["Turni speciali", "Arrivano a sorpresa. Doppio o niente vale 2 punti, in Tutti giudici si vota insieme, in Scrivila tu la risposta la inventi."],
+  ["In pochi", "In due serve almeno un finto, altrimenti si capisce subito di chi è la risposta: se non lo scegli ne entrano due. Senza compagnia giochi contro tutti e tre, e a turno giudicano anche loro, a occhi chiusi."],
   ["Questa fa schifo", "Nella pausa boccia una carta o una frase: non esce più."],
 ];
 const KEYS: [string, string] = ["Con la tastiera", "I numeri scelgono la carta, Invio la gioca o conferma, Esc apre il menu."];
@@ -75,6 +76,44 @@ const Row = ({ title, note, on, set }: { title: string; note: string; on: boolea
   </View>
 );
 
+/** Volume da 0 a 10, da trascinare o toccare. A ogni scatto si sente com'è, e lasciandolo si sente un suono dei più forti. */
+function Volume({ value, set }: { value: number; set: (v: number) => void }) {
+  const bar = useRef<ComponentRef<typeof View>>(null);
+  const box = useRef({ x: 0, w: 1 });
+  const now = useRef({ value, set });
+  now.current = { value, set };
+  const move = (v: number) => {
+    const next = Math.max(0, Math.min(10, v));
+    if (next === now.current.value) return;
+    now.current.set(next);
+    setTimeout(() => play("select"), 30);
+  };
+  const at = (x: number) => move(Math.round(((x - box.current.x - 14) / Math.max(1, box.current.w - 28)) * 10));
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: () => true,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (e) => {
+        const x = e.nativeEvent.pageX;
+        bar.current?.measureInWindow((left, _top, w) => { box.current = { x: left, w }; at(x); });
+      },
+      onPanResponderMove: (e) => at(e.nativeEvent.pageX),
+      onPanResponderRelease: () => setTimeout(() => play("point"), 90),
+    }),
+  ).current;
+  return (
+    <View
+      ref={bar} testID="volume" {...pan.panHandlers} accessible accessibilityRole="adjustable" accessibilityLabel="Volume dei suoni" accessibilityValue={{ min: 0, max: 10, now: value }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]} onAccessibilityAction={(e) => move(now.current.value + (e.nativeEvent.actionName === "increment" ? 1 : -1))}
+      style={{ height: 46, justifyContent: "center" }}
+    >
+      <View style={{ height: 8, borderRadius: 4, backgroundColor: "#3A3A48" }}><View style={{ height: 8, borderRadius: 4, width: `${value * 10}%`, backgroundColor: C.violet }} /></View>
+      <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 28 }}><View style={{ marginLeft: `${value * 10}%`, width: 28, height: 28, borderRadius: 14, backgroundColor: value ? "#FFFFFF" : "#8A8A9A" }} /></View>
+    </View>
+  );
+}
+
 export function Menu({ s, host, close }: { s: State; host: boolean; close: () => void }) {
   const { prefs, me } = useSession();
   const [out, setOut] = useState(false);
@@ -87,13 +126,9 @@ export function Menu({ s, host, close }: { s: State; host: boolean; close: () =>
   return (
     <Sheet close={close}>
       <Title>Stanza {showCode(s.code)}</Title>
-      <View style={{ gap: 8 }}>
-        <T kind="bold">Suoni</T>
-        <View style={{ flexDirection: "row", gap: 10 }}>
-          {["Spenti", "Bassi", "Pieni"].map((label, volume) => (
-            <Button key={label} label={label} main={prefs.volume === volume} selected={prefs.volume === volume} onPress={() => { setPrefs({ volume }); setTimeout(() => play("reveal"), 40); }} style={{ flex: 1 }} />
-          ))}
-        </View>
+      <View style={{ gap: 2 }}>
+        <T kind="bold">Volume{prefs.level ? "" : ": muto"}</T>
+        <Volume value={prefs.level} set={(level) => setPrefs({ level })} />
       </View>
       {WEB ? null : <Row title="Vibrazione" note="Tocchi, turni e punti" on={prefs.buzz} set={(buzz) => { setPrefs({ buzz }); tap(); }} />}
       <Row title="Voce del giudice" note="Quando giudichi tu, legge le risposte ad alta voce" on={prefs.voice} set={(voice) => { setPrefs({ voice }); if (!voice) hush(); }} />
