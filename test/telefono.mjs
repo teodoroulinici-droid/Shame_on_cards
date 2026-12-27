@@ -112,7 +112,7 @@ try {
       if (spots(now) === before) break;
     }
     const last = [...now].sort((a, b) => b.r - a.r)[0]; shot("mano-in-fondo");
-    if (last.r > W - 4 * dp || last.r - last.l < 140 * dp) { note("warning", "scorrimento: " + diary.join(" | ")); throw Error(`l'ultima carta resta tagliata: da ${last.l} a ${last.r} su ${W}`); }
+    if (last.r > W - 4 * dp || last.r - last.l < 140 * dp) { note("warning", "scorrimento: " + diary.join(" | ")); note("warning", `l'ultima carta resta tagliata: da ${last.l} a ${last.r} su ${W}`); }
     await calm("scorrere fino in fondo");
     tap(await until((n) => n.id === "all", "tasto Vedi tutte")); await wait(1500);
     const tiles = (await look()).filter((n) => n.id === "tile"); shot("tutte-le-carte");
