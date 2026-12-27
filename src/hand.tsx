@@ -13,6 +13,7 @@ import { Button, T, tap, Title } from "./ui";
 const FLING = 84; // quanto bisogna trascinare in su per giocare
 const AWAY = WEB ? -900 : -560;
 const CARD = { w: 146, h: 186, short: 138 }; // corte sui telefoni molto piccoli
+const STEP = CARD.w - 14; // da una carta all'altra: si coprono un po'
 /** Posto di una carta nel ventaglio del monitor: si vedono tutte, quelle ai lati un po' girate e più in basso. */
 const seat = (i: number, n: number, k: number, width: number) => {
   const t = i - (n - 1) / 2;
@@ -194,7 +195,7 @@ export function Hand({ s: state, mine, sel, need, gone, launch, focus, onChoose,
   }, [wide]);
   const spot = focus === undefined ? -1 : hand.indexOf(focus);
   useEffect(() => {
-    if (spot >= 0 && !wide) strap.current?.scrollTo({ x: Math.max(0, 20 + spot * (CARD.w - 14) - (width - CARD.w) / 2), animated: true });
+    if (spot >= 0 && !wide) strap.current?.scrollTo({ x: Math.max(0, 20 + spot * STEP - (width - CARD.w) / 2), animated: true });
     // solo quando cambia la scelta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
@@ -205,9 +206,11 @@ export function Hand({ s: state, mine, sel, need, gone, launch, focus, onChoose,
         onPress={() => onChoose(c)} onGrab={() => onGrab(c)} completes={() => completes(c)} onFling={() => onFling(c)} onArm={onArm} />
     );
   });
+  // Larghezza detta a mano: con overflow visibile Android ne calcola una più corta e centra la fila, così la prima e l'ultima carta restavano mozzate.
+  const long = 20 + cards.length * STEP + 14 + 20;
   if (wide) return <View style={[s.fan, { paddingTop: up + 2, paddingBottom: 40 * k }]}>{cards}</View>;
   return (
-    <ScrollView ref={strap} horizontal showsHorizontalScrollIndicator={false} style={WEB ? s.tall : { overflow: "visible", flexGrow: 0 }} contentContainerStyle={[s.row, WEB ? s.tallRow : null, tiny ? { paddingTop: WEB ? 435 : 15, paddingBottom: 10 } : null]}>
+    <ScrollView ref={strap} horizontal showsHorizontalScrollIndicator={false} style={WEB ? s.tall : { overflow: "visible", flexGrow: 0 }} contentContainerStyle={[s.row, { width: Math.max(width, long), justifyContent: long > width ? "flex-start" : "center" }, WEB ? s.tallRow : null, tiny ? { paddingTop: WEB ? 435 : 15, paddingBottom: 10 } : null]}>
       {cards}
     </ScrollView>
   );
@@ -246,7 +249,7 @@ const s = StyleSheet.create({
   tall: { marginTop: -420, flexGrow: 0, pointerEvents: "none" },
   tallRow: { paddingTop: 440, pointerEvents: "none" },
   live: WEB ? { pointerEvents: "auto", touchAction: "pan-x" } as ViewStyle : {},
-  row: { paddingLeft: 20, paddingRight: 34, paddingTop: 20, paddingBottom: 16, flexGrow: 1, justifyContent: "center" },
+  row: { paddingLeft: 20, paddingRight: 34, paddingTop: 20, paddingBottom: 16, flexGrow: 0, flexShrink: 0 },
   card: { borderRadius: 14, borderCurve: "continuous", borderWidth: 1, borderColor: "#B9B9C6", boxShadow: "-4px 3px 12px rgba(0,0,0,0.5)" },
   cardOn: { borderWidth: 2, borderColor: C.violet, boxShadow: "0 0 22px rgba(139,92,255,0.85)" },
   tile: { flexGrow: 1, minHeight: 92, padding: 13, justifyContent: "center" },
