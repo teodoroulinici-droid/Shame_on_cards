@@ -206,7 +206,8 @@ export function Hand({ s: state, mine, sel, need, gone, launch, focus, onChoose,
         onPress={() => onChoose(c)} onGrab={() => onGrab(c)} completes={() => completes(c)} onFling={() => onFling(c)} onArm={onArm} />
     );
   });
-  // Larghezza detta a mano: con overflow visibile Android ne calcola una più corta e centra la fila, così la prima e l'ultima carta restavano mozzate.
+  // Larghezza scritta a mano. Con overflow visibile (serve per trascinare la carta fuori) Android ne calcolava una più corta, 695 invece di 978,
+  // e centrava la fila: prima e ultima carta restavano mozzate e non si potevano raggiungere.
   const long = 20 + cards.length * STEP + 14 + 20;
   if (wide) return <View style={[s.fan, { paddingTop: up + 2, paddingBottom: 40 * k }]}>{cards}</View>;
   return (

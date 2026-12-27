@@ -215,12 +215,26 @@ try {
     adb("shell", "am", "force-stop", PKG); await wait(1000);
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1");
     measure();
-    tap(await until((n) => n.t === "Gioca contro i finti", "partita da soli", 60000));
+    await until((n) => n.t === "Gioca contro i finti", "partita da soli", 60000);
+    // Senza limite di tempo: il conto alla rovescia disturba la lettura dello schermo.
+    for (const [what, re] of [["regole", /^Modifica$/], ["senza limite", /^Senza$/]]) {
+      let n;
+      for (let k = 0; k < 9 && !n; k++) {
+        n = (await look()).find((x) => re.test(x.t) && x.bottom < 0.8 * H && x.top > 0.1 * H);
+        if (!n) { adb("shell", "input", "swipe", String(W >> 1), String(Math.round(0.66 * H)), String(W >> 1), String(Math.round(0.4 * H)), "400"); await wait(700); }
+      }
+      if (!n) throw Error("non trovo: " + what);
+      tap(n); await wait(900);
+    }
+    shot("piccolo-regole");
+    tap(await until((n) => n.t === "Gioca contro i finti", "partita da soli"));
     whole = 0; ["mano", "scelta", "decide-un-finto", "giudizio", "risultato"].forEach((k) => seen.delete(k));
     for (const limit = Date.now() + 240000; whole < 3 && Date.now() < limit; ) await move();
     if (whole < 3) throw Error(`solo ${whole} turni guardati`);
+    shot("piccolo");
     note("notice", `Telefono piccolo (360x640), da soli contro i finti: ${whole} frasi su ${whole} tutte intere`);
   } catch (e) {
+    if (/tagliata/.test(e.message)) throw e;
     note("warning", "telefono piccolo: " + e.message);
   } finally {
     adb("shell", "wm", "size", "reset"); adb("shell", "wm", "density", "reset");

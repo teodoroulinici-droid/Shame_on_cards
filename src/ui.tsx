@@ -79,14 +79,17 @@ export function FitCard({ children, worst, room, height, sizes, kind }: { childr
   useEffect(() => { if (known) before[kind] = { i: pick, room }; }, [known, kind, pick, room]);
   return (
     <View style={{ width: "100%", alignSelf: "center" }}>
-      <View aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden pointerEvents="none" style={{ height: 0, overflow: "hidden", alignItems: "center" }}>
-        {sizes.map((z, i) => (
-          <View key={i} style={{ width: "100%", maxWidth: z.width, paddingHorizontal: z.tight ? EDGE.tight : EDGE.loose }}>
-            <View onLayout={(e) => { const h = Math.ceil(e.nativeEvent.layout.height); setTall((t) => { if (t[i] === h) return t; const n = [...t]; n[i] = h; return n; }); }}>
-              <T kind="bold" style={lines(z.font, z.tight)}>{worst}</T>
+      <View aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden pointerEvents="none" style={{ height: 0, overflow: "hidden" }}>
+        {/* Fuori dal flusso: dentro un contenitore alto zero Android misurerebbe alto zero anche il testo. */}
+        <View style={{ position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" }}>
+          {sizes.map((z, i) => (
+            <View key={i} style={{ width: "100%", maxWidth: z.width, paddingHorizontal: z.tight ? EDGE.tight : EDGE.loose }}>
+              <View onLayout={(e) => { const h = Math.ceil(e.nativeEvent.layout.height); setTall((t) => { if (t[i] === h) return t; const n = [...t]; n[i] = h; return n; }); }}>
+                <T kind="bold" style={lines(z.font, z.tight)}>{worst}</T>
+              </View>
             </View>
-          </View>
-        ))}
+          ))}
+        </View>
       </View>
       <QuestionCard {...size} height={Math.max(0, Math.min(height, space ? space - (size.tight ? 12 : 16) : height))}>{children}</QuestionCard>
     </View>
